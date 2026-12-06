@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The Apple Silicon app bundles Cppcheck 2.22.0 and its standard library configuration for C/C++ Code Review.
+
 ## v1.8
 
 - Code Review now includes Rust and Go findings from Cargo Clippy and Go vet. Rust and Go syntax highlighting uses the exact colors from VS Code's Dark Modern theme.

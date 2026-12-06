@@ -14,8 +14,9 @@ if [[ $(git -C "$source_dir" rev-parse HEAD) != "$revision" ]] || [[ -n $(git -C
 fi
 "$cmake" -S "$source_dir" -B "$build/review-engine" -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_MATCHCOMPILER=OFF -DDISABLE_DMAKE=ON
 "$cmake" --build "$build/review-engine" --target cppcheck --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
-install -Dm755 "$build/review-engine/bin/cppcheck" "$engine/cppcheck"
-install -Dm644 "$source_dir/cfg/std.cfg" "$engine/cfg/std.cfg"
+mkdir -p "$engine/cfg"
+install -m755 "$build/review-engine/bin/cppcheck" "$engine/cppcheck"
+install -m644 "$source_dir/cfg/std.cfg" "$engine/cfg/std.cfg"
 install -m644 "$source_dir/COPYING" "$engine/"
 {
     echo "Cppcheck 2.22.0 — https://github.com/cppcheck-opensource/cppcheck/tree/$revision"

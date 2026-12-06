@@ -26,6 +26,11 @@ file(COPY "${mime_root}/mime.cache" DESTINATION "${resources}/share/mime")
 set(BU_CHMOD_BUNDLE_ITEMS ON)
 fixup_bundle("${app}" "${loader}" "@svg_libdir@;@pixbuf_prefix@/lib")
 
+execute_process(COMMAND /usr/bin/codesign --force --sign - "${resources}/cppcheck/cppcheck"
+    RESULT_VARIABLE result)
+if(NOT result STREQUAL "0")
+    message(FATAL_ERROR "Could not ad hoc sign the bundled Cppcheck executable.")
+endif()
 execute_process(COMMAND /usr/bin/codesign --force --deep --sign - "${app}"
     RESULT_VARIABLE result)
 if(NOT result STREQUAL "0")

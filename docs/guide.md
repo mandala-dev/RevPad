@@ -78,7 +78,7 @@ cmake --install build/macos --prefix "$PWD/build/macos/package"
 open build/macos/package/RevPad.app
 ```
 
-The packaged app includes the GTK runtime and is ad hoc signed for local testing. The preview targets Apple Silicon on macOS 26. The v1.7 Mac ZIP requires a separate Cppcheck installation on PATH for Code Review. Folder search uses ripgrep. Hunspell reads `.aff` and `.dic` pairs from `~/Library/Spelling`, `/Library/Spelling`, or `DICPATH`.
+The packaged app includes the GTK runtime and is ad hoc signed for local testing. The preview targets Apple Silicon on macOS 26. The app bundles Cppcheck 2.22.0 for C/C++ Code Review. Folder search uses ripgrep. Hunspell reads `.aff` and `.dic` pairs from `~/Library/Spelling`, `/Library/Spelling`, or `DICPATH`.
 
 To open a file in the running app, use Finder’s **Open With** or `open -a /path/to/RevPad.app /path/to/file`. To pass a line number or wait for a newly launched editor’s tabs to close, invoke `RevPad.app/Contents/MacOS/RevPad` with `--line NUMBER` or `--wait`. Command-line invocations use a separate process when no GLib session bus is available.
 

@@ -119,6 +119,11 @@ jobs:
           plutil -lint "$app/Contents/Info.plist"
           codesign --verify --deep --strict "$app"
           "$app/Contents/MacOS/RevPad" --version
+          engine="$app/Contents/Resources/cppcheck/cppcheck"
+          lipo -verify_arch arm64 "$engine"
+          codesign --verify --strict "$engine"
+          test "$("$engine" --version)" = "Cppcheck 2.22.0"
+          PATH=/usr/bin:/bin build/macos/revpad_review_regression "$engine"
           ditto -c -k --keepParent "$app" build/macos/RevPad-macOS-arm64.zip
       - uses: actions/upload-artifact@v4
         with:

@@ -184,6 +184,21 @@ target_link_libraries(revpad_app PRIVATE ${HUNSPELL_LIBRARY})
 target_link_libraries(revpad_app PUBLIC scintilla_gtk PRIVATE lexilla revpad_encoding_detection editorconfig PkgConfig::JSONC PkgConfig::TINYXML)
 
 if(APPLE)
+    set(engine_dir "${CMAKE_CURRENT_BINARY_DIR}/RevPad.app/Contents/Resources/cppcheck")
+else()
+    set(engine_dir "${CMAKE_CURRENT_BINARY_DIR}/libexec/revpad/cppcheck")
+endif()
+set(engine_files "${engine_dir}/cppcheck" "${engine_dir}/cfg/std.cfg"
+    "${engine_dir}/COPYING" "${engine_dir}/NOTICES.txt")
+add_custom_command(OUTPUT ${engine_files}
+    COMMAND "${CMAKE_COMMAND}" -E env "CC=${CMAKE_C_COMPILER}" "CXX=${CMAKE_CXX_COMPILER}"
+        bash "${CMAKE_CURRENT_SOURCE_DIR}/tools/BuildLinuxReviewEngine.sh"
+        "${CMAKE_CURRENT_BINARY_DIR}" "${engine_dir}" "${CMAKE_COMMAND}"
+    DEPENDS tools/BuildLinuxReviewEngine.sh
+    VERBATIM)
+add_custom_target(revpad_review_engine DEPENDS ${engine_files})
+
+if(APPLE)
     enable_language(OBJCXX)
     target_sources(revpad_app PRIVATE src/gtk/MacClipboard.mm)
     find_program(ICONUTIL iconutil REQUIRED)
@@ -227,17 +242,6 @@ if(APPLE)
     install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/BundleRuntime.cmake")
 else()
     add_executable(revpad src/gtk/Main.cpp)
-    set(engine_dir "${CMAKE_CURRENT_BINARY_DIR}/libexec/revpad/cppcheck")
-    set(engine_files "${engine_dir}/cppcheck" "${engine_dir}/cfg/std.cfg"
-        "${engine_dir}/COPYING" "${engine_dir}/NOTICES.txt")
-    add_custom_command(OUTPUT ${engine_files}
-        COMMAND "${CMAKE_COMMAND}" -E env "CC=${CMAKE_C_COMPILER}" "CXX=${CMAKE_CXX_COMPILER}"
-            bash "${CMAKE_CURRENT_SOURCE_DIR}/tools/BuildLinuxReviewEngine.sh"
-            "${CMAKE_CURRENT_BINARY_DIR}" "${engine_dir}" "${CMAKE_COMMAND}"
-        DEPENDS tools/BuildLinuxReviewEngine.sh
-        VERBATIM)
-    add_custom_target(revpad_review_engine DEPENDS ${engine_files})
-    add_dependencies(revpad revpad_review_engine)
     install(DIRECTORY "${engine_dir}/" DESTINATION libexec/revpad/cppcheck USE_SOURCE_PERMISSIONS)
     include(GNUInstallDirs)
     install(FILES ext/tinyexpr/LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/revpad RENAME tinyexpr-LICENSE)
@@ -249,6 +253,7 @@ else()
             RENAME org.revpad.Editor.png)
     endforeach()
 endif()
+add_dependencies(revpad revpad_review_engine)
 target_link_libraries(revpad PRIVATE revpad_app)
 
 option(REVPAD_BUILD_TESTS "Build GTK editor regression tests" OFF)
