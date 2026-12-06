@@ -1,6 +1,11 @@
 name: Build
 
 on:
+  workflow_dispatch:
+    inputs:
+      mac_release_tag:
+        description: Build the Apple Silicon preview from this existing release tag
+        required: true
   push:
     branches: [ main ]
     paths-ignore:
@@ -25,6 +30,7 @@ env:
 
 jobs:
   build:
+    if: github.event_name != 'workflow_dispatch'
     name: Windows Release (x64 and ARM64)
     runs-on: windows-2022
 
@@ -62,6 +68,7 @@ jobs:
           if-no-files-found: error
 
   linux:
+    if: github.event_name != 'workflow_dispatch'
     name: Linux Release (x64)
     runs-on: ubuntu-24.04
     env:
@@ -100,6 +107,20 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.mac_release_tag || github.sha }}
+      - name: Verify the release source and get the portable packaging helper
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ inputs.mac_release_tag }}
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+$ ]]
+          test "$(head -1 version.txt | tr -d '\r')" = "${TAG#v}.0.0"
+          git fetch origin "refs/tags/$TAG"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse 'FETCH_HEAD^{commit}')"
+          echo "Editor source: $(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git show "$GITHUB_SHA:tools/BuildLinuxReviewEngine.sh" > "$RUNNER_TEMP/package-engine.sh"
       - name: Fetch GTK build submodules
         run: git submodule update --init ext/lexilla ext/compact_enc_det ext/tinyexpr
       - name: Install build and test dependencies
@@ -116,6 +137,14 @@ jobs:
         run: |
           cmake --install build/macos --prefix "$PWD/build/macos/package"
           app=build/macos/package/RevPad.app
+          # v1.8 already resolves Resources/cppcheck. Supply that payload when
+          # packaging its immutable editor tag with the newer release tooling.
+          engine_dir="$app/Contents/Resources/cppcheck"
+          if [[ -f "$RUNNER_TEMP/package-engine.sh" && ! -x "$engine_dir/cppcheck" ]]; then
+            bash "$RUNNER_TEMP/package-engine.sh" "$PWD/build/macos" "$engine_dir" "$(command -v cmake)"
+            codesign --force --sign - "$engine_dir/cppcheck"
+            codesign --force --deep --sign - "$app"
+          fi
           plutil -lint "$app/Contents/Info.plist"
           codesign --verify --deep --strict "$app"
           "$app/Contents/MacOS/RevPad" --version
