@@ -41,7 +41,7 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
           else
-            gh release create "$tag" --verify-tag --draft --title "RevPad $version" --notes-file "$notes"
+            gh release create "$tag" --target "$GITHUB_SHA" --verify-tag --draft --title "RevPad $version" --notes-file "$notes"
           fi
 
   windows:
@@ -89,6 +89,7 @@ jobs:
           mapfile -t expected < <(jq -r .body <<< "$draft" | tr -d '\r' | sed -n '/^Windows:$/,/^$/s/^- //p')
           test "${#expected[@]}" -eq 10
           test "$(find . -type f | wc -l)" -eq "${#expected[@]}"
+          cd "$(dirname "$(find . -type f -name version.txt)")"
           test "$(head -1 version.txt | tr -d '\r')" = "${tag#v}.0.0"
           for file in "${expected[@]}"; do
             test -s "$file"
