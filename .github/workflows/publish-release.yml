@@ -1,0 +1,60 @@
+name: Publish verified RevPad release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Coordinated release tag
+        required: true
+      commit:
+        description: Full commit verified in all platform reports
+        required: true
+      checksums:
+        description: SHA-256 manifest for all expected assets, one hash and filename per line
+        required: true
+permissions:
+  contents: write
+concurrency: publish-revpad-release
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - name: Verify the coordinated assets and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          VERIFIED_COMMIT: ${{ inputs.commit }}
+          SHA256_MANIFEST: ${{ inputs.checksums }}
+        run: |
+          set -euo pipefail
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+$ ]]
+          test "$(git rev-parse HEAD)" = "$VERIFIED_COMMIT"
+          test "$(head -1 version.txt | tr -d '\r')" = "${TAG#v}.0.0"
+          info=$(gh release view "$TAG" --json isDraft,body,assets)
+          cd "$RUNNER_TEMP"
+          printf '%s\n' "$SHA256_MANIFEST" > verified.sha256
+          awk 'NF != 2 || length($1) != 64 || $1 !~ /^[0-9a-f]+$/ || $2 !~ /^[A-Za-z0-9][A-Za-z0-9._-]+$/ {exit 1}' verified.sha256
+          awk '{print $2}' verified.sha256 | sort > reported
+          jq -r '.assets[].name' <<< "$info" | sort > uploaded
+          diff -u reported uploaded
+          if jq -e .isDraft <<< "$info" >/dev/null; then
+            jq -er .body <<< "$info" | tr -d '\r' > draft.md
+            grep -Fx "Tagged commit: $VERIFIED_COMMIT" draft.md
+            sed -n '/^Windows:/,$ {s/^- //p;s/^Linux x64: //p;s/^macOS Apple Silicon: //p;}' draft.md | sort > expected
+            diff -u expected reported
+          fi
+          mkdir downloads
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D downloads
+          (cd downloads && sha256sum --strict -c ../verified.sha256)
+          awk -v heading="## $TAG" '/^## / {active=($0==heading); next} active' "$GITHUB_WORKSPACE/CHANGELOG.md" > notes.md
+          grep -q '[^[:space:]]' notes.md
+          if jq -e .isDraft <<< "$info" >/dev/null; then
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file notes.md --draft=false --latest
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+          mkdir published
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D published
+          (cd published && sha256sum --strict -c ../verified.sha256)
