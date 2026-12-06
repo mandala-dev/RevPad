@@ -149,7 +149,7 @@ jobs:
           codesign --verify --deep --strict "$app"
           "$app/Contents/MacOS/RevPad" --version
           engine="$app/Contents/Resources/cppcheck/cppcheck"
-          lipo -verify_arch arm64 "$engine"
+          lipo "$engine" -verify_arch arm64
           codesign --verify --strict "$engine"
           test "$("$engine" --version)" = "Cppcheck 2.22.0"
           PATH=/usr/bin:/bin build/macos/revpad_review_regression "$engine"
