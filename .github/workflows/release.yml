@@ -21,6 +21,12 @@ jobs:
           awk -v heading="## $tag" '/^## / {active=($0==heading); next} active' CHANGELOG.md > "$notes"
           grep -q '[^[:space:]]' "$notes"
           {
+            printf '%s\n' '<details>' '<summary>Changeset</summary>' ''
+            cat "$notes"
+            printf '\n</details>\n'
+          } > "$notes".wrapped
+          mv "$notes".wrapped "$notes"
+          {
             echo
             echo '## Release coordination'
             echo "Tagged commit: $(git rev-parse HEAD)"

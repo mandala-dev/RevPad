@@ -12,7 +12,7 @@ When the user says `prep git`, `git prepare`, or makes an equivalent request, cr
 
 For every new release, increment the minor version by one from the latest RevPad release (v1.1 to v1.2, v1.9 to v1.10). Use that version consistently for the tag, application, installers, update manifest, and release notes.
 
-Record user-facing changes in the Unreleased section of CHANGELOG.md. When preparing a release, rename that section to the exact tag (for example, `## v1.2`), add a fresh Unreleased section above it, and keep earlier entries. Use the tagged section as the GitHub release notes. For releases bundling Cppcheck, credit the Cppcheck team in that section and link the exact upstream source revision and the RevPad build script at the release tag.
+Record user-facing changes in the Unreleased section of CHANGELOG.md. When preparing a release, rename that section to the exact tag (for example, `## v1.2`), add a fresh Unreleased section above it, and keep earlier entries. On the GitHub release page, wrap the tagged changeset in a Markdown-compatible `<details>` block with `<summary>Changeset</summary>`. Omit the `open` attribute so the changeset starts collapsed. Leave blank lines around the Markdown inside the block and keep draft coordination information outside it. For releases bundling Cppcheck, credit the Cppcheck team in that section and link the exact upstream source revision and the RevPad build script at the release tag.
 
 For each RevPad release, publish and verify the replacement and its assets on mandala-dev/RevPad before removing older published RevPad releases. Preserve Git tags. When preparing Git with a release, include this workflow in update-git.bat.
 

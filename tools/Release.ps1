@@ -94,7 +94,8 @@ $assets += "$output\version.txt"
 Write-Host "Packages are in $output."
 if ($Draft) {
     $releases = Run gh @('release','list','--repo',$repo,'--json','tagName,isDraft') | ConvertFrom-Json
-    [IO.File]::WriteAllText((Join-Path $PWD $notesFile), $entries[0].Groups[1].Value.Trim())
+    $changeset = $entries[0].Groups[1].Value.Trim()
+    [IO.File]::WriteAllText((Join-Path $PWD $notesFile), "<details>`n<summary>Changeset</summary>`n`n$changeset`n`n</details>")
     $existing = $releases | Where-Object tagName -eq $tag
     if ($existing) {
         $details = Run gh @('release','view',$tag,'--repo',$repo,'--json','isDraft,targetCommitish') | ConvertFrom-Json

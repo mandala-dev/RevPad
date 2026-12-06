@@ -51,6 +51,12 @@ jobs:
           (cd downloads && sha256sum --strict -c ../verified.sha256)
           awk -v heading="## $TAG" '/^## / {active=($0==heading); next} active' "$GITHUB_WORKSPACE/CHANGELOG.md" > notes.md
           grep -q '[^[:space:]]' notes.md
+          {
+            printf '%s\n' '<details>' '<summary>Changeset</summary>' ''
+            cat notes.md
+            printf '\n</details>\n'
+          } > notes.md.wrapped
+          mv notes.md.wrapped notes.md
           if jq -e .isDraft <<< "$info" >/dev/null; then
             gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file notes.md --draft=false --latest
           fi
