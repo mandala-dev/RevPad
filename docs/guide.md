@@ -16,7 +16,7 @@
 
 ## Install
 
-On Windows x64, choose **RevPad-1.7-x64-Setup.exe** and select **Install C/C++ navigation** if you want clangd. Standalone editor MSIs and portable ZIPs are available for x64, x86, and ARM64. Portable installations can use clangd on PATH or in `clangd/bin/` beside RevPad.exe. [Download RevPad](https://github.com/mandala-dev/RevPad/releases/latest)
+On Windows x64, choose **RevPad-1.8-x64-Setup.exe** and select **Install C/C++ navigation** if you want clangd. Standalone editor MSIs and portable ZIPs are available for x64, x86, and ARM64. Portable installations can use clangd on PATH or in `clangd/bin/` beside RevPad.exe. [Download RevPad](https://github.com/mandala-dev/RevPad/releases/latest)
 
 ## Build
 

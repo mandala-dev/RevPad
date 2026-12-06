@@ -9,8 +9,11 @@ function Run($program, [string[]]$arguments) {
 }
 
 $repo = 'mandala-dev/RevPad'
-$tag = 'v1.7'
-$output = 'bin\releases\1.7'
+$productVersion = (Get-Content version.txt -TotalCount 1).Trim()
+if ($productVersion -notmatch '^(\d+\.\d+)\.0\.0$') { throw 'Unexpected release version in version.txt.' }
+$version = $Matches[1]
+$tag = "v$version"
+$output = "bin\releases\$version"
 $work = 'obj\release-packaging'
 if ($Draft) {
     $changelog = Get-Content CHANGELOG.md -Raw -Encoding UTF8
@@ -48,7 +51,7 @@ foreach ($arch in $platforms.Keys) {
     $platform, $configuration = $platforms[$arch]
     Run $msbuild @('RevPad.sln','/t:RevPad','/m:3','/v:minimal','/p:Configuration=Release',"/p:Platform=$platform")
     $exe = Get-Item "bin\$configuration\bin\RevPad.exe"
-    if ($exe.VersionInfo.ProductVersion -ne '1.7.0.0') { throw "Unexpected product version in $exe." }
+    if ($exe.VersionInfo.ProductVersion -ne $productVersion) { throw "Unexpected product version in $exe." }
 
     $stage = "$work\$arch"
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
@@ -56,20 +59,36 @@ foreach ($arch in $platforms.Keys) {
     Copy-Item "$($exe.DirectoryName)\RevPadReview.exe" $stage -Force
     Copy-Item "$($exe.DirectoryName)\cppcheck" $stage -Recurse -Force
     Copy-Item LICENSE "$stage\LICENSE" -Force
-    $zip = "$output\RevPad-1.7-$arch-portable.zip"
+    $zip = "$output\RevPad-$version-$arch-portable.zip"
     Compress-Archive -Path "$stage\RevPad.exe","$stage\LICENSE","$stage\RevPadReview.exe","$stage\cppcheck" -DestinationPath $zip -Force
-    $msi = "$output\RevPad-1.7-$arch.msi"
-    Run "$wix\tools\candle.exe" @('-nologo','-arch',$arch,"-dEditor=$($exe.FullName)","-dEditorDir=$($exe.DirectoryName)",'-out',"$stage\RevPad.wixobj",'src\Setup\RevPad.wxs')
+    $msi = "$output\RevPad-$version-$arch.msi"
+    Run "$wix\tools\candle.exe" @('-nologo','-arch',$arch,"-dEditorVersion=$version.0","-dEditor=$($exe.FullName)","-dEditorDir=$($exe.DirectoryName)",'-out',"$stage\RevPad.wixobj",'src\Setup\RevPad.wxs')
     Run "$wix\tools\light.exe" @('-nologo','-out',$msi,'-pdbout',"$stage\RevPad.wixpdb","$stage\RevPad.wixobj")
     $summary = $installer.SummaryInformation((Get-Item $msi).FullName, 0)
     $msiPlatform = ($summary.Property(7) -split ';')[0]
     $expectedPlatform = if ($arch -eq 'x86') { 'Intel' } else { $arch }
     if ($msiPlatform -ne $expectedPlatform) { throw "Unexpected installer platform $msiPlatform in $msi." }
+    $database = $installer.OpenDatabase((Get-Item $msi).FullName, 0)
+    $query = $database.OpenView('SELECT `Value` FROM `Property` WHERE `Property`=''ProductVersion''')
+    $query.Execute()
+    if ($query.Fetch().StringData(1) -ne "$version.0") { throw "Unexpected MSI version in $msi." }
+    $query.Close()
+    $unpacked = Join-Path $work "verify-$arch"
+    Expand-Archive -LiteralPath $zip -DestinationPath $unpacked -Force
+    foreach ($file in 'RevPad.exe','RevPadReview.exe','cppcheck\cppcheck.exe','cppcheck\cfg\std.cfg') {
+        if ((Get-FileHash "$unpacked\$file").Hash -ne (Get-FileHash "$stage\$file").Hash) {
+            throw "Incorrect $file in $zip."
+        }
+    }
+    if ($arch -ne 'arm64') {
+        $engineVersion = Run "$unpacked\cppcheck\cppcheck.exe" @('--version')
+        if ($engineVersion -notmatch 'Cppcheck 2\.22') { throw "Unexpected packaged engine: $engineVersion" }
+    }
     $assets += $zip,$msi
 }
 $clangdZip = & "$PSScriptRoot\ClangdPackage.ps1" -Destination $output
 $assets += $clangdZip
-$assets += & "$PSScriptRoot\WindowsSetup.ps1" -Archive $clangdZip -EditorMsi "$output\RevPad-1.7-x64.msi" -ReleaseTag $tag -WixTools "$wix\tools"
+$assets += & "$PSScriptRoot\WindowsSetup.ps1" -Archive $clangdZip -EditorMsi "$output\RevPad-$version-x64.msi" -ReleaseTag $tag -WixTools "$wix\tools"
 Copy-Item version.txt "$output\version.txt" -Force
 $assets += "$output\version.txt"
 Write-Host "Packages are in $output."
@@ -88,7 +107,7 @@ if ($Draft) {
             Run gh (@('release','upload',$tag,'--repo',$repo,'--clobber') + $assets)
         }
     } else {
-        Run gh (@('release','create',$tag,'--repo',$repo,'--target',$commit,'--title','RevPad 1.7','--draft','--notes-file',$notesFile) + $assets)
+        Run gh (@('release','create',$tag,'--repo',$repo,'--target',$commit,'--title',"RevPad $version",'--draft','--notes-file',$notesFile) + $assets)
     }
 }
 

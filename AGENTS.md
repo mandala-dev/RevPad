@@ -18,23 +18,23 @@ For each RevPad release, publish and verify the replacement and its assets on ma
 
 ## Coordinated Windows, Linux, and macOS releases
 
-The following phrases are release commands. Windows coordinates the bump and publication. Linux and Mac can run their parts in parallel once the shared draft exists. Use GitHub state on `mandala-dev/RevPad` for the handoff so each session can work from its short command alone.
+The following phrases are release commands. Linux or Windows can coordinate the bump and publication. GitHub Actions packages Windows from the release tag. Linux and Mac can run their parts in parallel once the shared draft exists. Use GitHub state on `mandala-dev/RevPad` for the handoff so each session can work from its short command alone.
 
-### Windows — `start a release bump coordination`
+### Linux or Windows — `start a release bump coordination`
 
 1. Fetch main and tags and check the latest published release and existing drafts. Resume a started bump on retry. For a new bump, choose the next minor version using the retention rules above. Make sure the intended changes for all three ports are merged into main.
 2. Update the app versions, installers, update manifest, and tagged changelog section together. Check the release workflow and packaging scripts for stale hardcoded tags, filenames, or version checks. Commit and push the release preparation to main before tagging. Push one tag at that exact commit. Preserve existing tags on retries.
 3. Use a single tag-triggered coordinator job to create the GitHub draft with the tagged changelog notes. In its body add a temporary section headed `Release coordination` with the full tagged commit SHA and the exact expected asset filenames by platform and architecture. This marks the started bump. On retry, reuse the tag and draft, including after a partial upload. Report the draft URL as soon as the other ports can start.
-4. Build Windows from the tag using `create-release.bat --package-only` at the default solution output paths. Test the Windows packages, verify their versions, and attach the expected installers and portable ZIPs to the draft. A successful CI job on the exact tag can fulfill this step. Leave the draft open for the other ports.
+4. Monitor the tag-triggered Windows release job through verification and upload. It builds from the tag using `create-release.bat --package-only` at the default solution output paths. Test the Windows packages, verify their versions, and attach the expected installers and portable ZIPs to the draft. A successful CI job on the exact tag can fulfill this step. Leave the draft open for the other ports.
 
 ### Linux or Mac — `do the Linux part of a started release bump` or `do the Mac part of a started release bump`
 
 1. If the user literally says `do the Linux/Mac part of a started release bump`, use the current machine's platform. Find the draft with the `Release coordination` section, fetch its tag, and verify that the tag resolves to the recorded commit. If there is no such draft or more than one candidate, report that rather than guessing a tag. Build in a clean checkout of that commit, preserving any local development work.
 2. **Linux:** Build the Release editor and run the Linux regression tests. Package with `tools/BuildLinuxBundle.sh`, extract the archive, check the app version, and exercise the packaged review engine with its bundled Cppcheck. Upload the agreed versioned Linux archive.
 3. **Mac:** Build and test the Apple Silicon app on the Mac. Verify the bundled runtime and app version. Use release signing and notarization credentials on the Mac and report their verification status. If only ad hoc signing is available, obtain approval for that distribution status before uploading. Package the verified app in the agreed format (currently a ZIP containing `RevPad.app`).
-4. Upload only this platform's expected files to the existing draft, for example with `gh release upload "$tag" "$asset" -R mandala-dev/RevPad`. Reuse a verified identical asset on retry. Record the platform result where the Windows coordinator can retrieve it: use a CI run for the tagged SHA, or post a comment on the tagged commit for a local build. Include filenames, SHA-256 digests, test results, and Mac signing status where applicable. Windows follows the same reporting convention. Leave publication to the finalize command.
+4. Upload only this platform's expected files to the existing draft, for example with `gh release upload "$tag" "$asset" -R mandala-dev/RevPad`. Reuse a verified identical asset on retry. Record the platform result where the coordinator can retrieve it: use a CI run for the tagged SHA, or post a comment on the tagged commit for a local build. Include filenames, SHA-256 digests, test results, and Mac signing status where applicable. Windows follows the same reporting convention. Leave publication to the finalize command.
 
-### Windows — `finalize the started release bump`
+### Linux or Windows — `finalize the started release bump`
 
 Resolve the same draft and tagged SHA. Compare its asset list with the expected filenames and verify the downloads, versions, digests, platform test results, and Mac distribution signing status against the CI runs or commit comments. If anything is missing or fails verification, keep the draft open and report the specific outstanding item so that port can retry.
 

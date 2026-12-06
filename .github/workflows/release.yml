@@ -43,3 +43,63 @@ jobs:
           else
             gh release create "$tag" --verify-tag --draft --title "RevPad $version" --notes-file "$notes"
           fi
+
+  windows:
+    needs: draft
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - run: nuget restore RevPad.sln
+      - name: Build and verify Windows installers and portable ZIPs
+        shell: cmd
+        run: create-release.bat --package-only
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-${{ github.sha }}
+          path: |
+            bin/releases/*/*.zip
+            bin/releases/*/*.msi
+            bin/releases/*/*.exe
+            bin/releases/*/version.txt
+          if-no-files-found: error
+          overwrite: true
+
+  upload-windows:
+    needs: windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release-${{ github.sha }}
+          path: packages
+      - name: Verify the draft, upload Windows files, and record their digests
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=$GITHUB_REF_NAME
+          draft=$(gh release view "$tag" --json isDraft,body,assets)
+          jq -e --arg sha "$GITHUB_SHA" '.isDraft and (.body | contains("Tagged commit: " + $sha))' <<< "$draft"
+          mapfile -t expected < <(jq -r .body <<< "$draft" | tr -d '\r' | sed -n '/^Windows:$/,/^$/s/^- //p')
+          test "${#expected[@]}" -eq 10
+          test "$(find . -type f | wc -l)" -eq "${#expected[@]}"
+          test "$(head -1 version.txt | tr -d '\r')" = "${tag#v}.0.0"
+          for file in "${expected[@]}"; do
+            test -s "$file"
+            hash=$(sha256sum "$file" | cut -d' ' -f1)
+            current=$(jq -r --arg file "$file" '.assets[] | select(.name == $file) | .digest' <<< "$draft")
+            if [[ -z "$current" ]]; then gh release upload "$tag" "$file"; else test "$current" = "sha256:$hash"; fi
+          done
+          # Download the remote bytes for comparison, including on retries.
+          mkdir "$RUNNER_TEMP/verify"
+          for file in "${expected[@]}"; do
+            gh release download "$tag" -p "$file" -D "$RUNNER_TEMP/verify"
+            cmp "$file" "$RUNNER_TEMP/verify/$file"
+          done
+          sha256sum "${expected[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

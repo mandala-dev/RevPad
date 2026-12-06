@@ -1,7 +1,7 @@
-1.7.0.0
-https://github.com/mandala-dev/RevPad/releases/download/v1.7/RevPad-1.7-x64.msi
-RevPad-1.7-x64.msi
-https://github.com/mandala-dev/RevPad/releases/download/v1.7/RevPad-1.7-x86.msi
-RevPad-1.7-x86.msi
-https://github.com/mandala-dev/RevPad/releases/download/v1.7/RevPad-1.7-arm64.msi
-RevPad-1.7-arm64.msi
+1.8.0.0
+https://github.com/mandala-dev/RevPad/releases/download/v1.8/RevPad-1.8-x64.msi
+RevPad-1.8-x64.msi
+https://github.com/mandala-dev/RevPad/releases/download/v1.8/RevPad-1.8-x86.msi
+RevPad-1.8-x86.msi
+https://github.com/mandala-dev/RevPad/releases/download/v1.8/RevPad-1.8-arm64.msi
+RevPad-1.8-arm64.msi

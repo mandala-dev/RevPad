@@ -16,12 +16,15 @@ public:
         if (!emit) return;
         if (!input.is_open()) input.open(path, std::ios::binary);
         if (!input.is_open()) return;
+        // Reposition after EOF so libc++ also observes bytes appended by the child.
         input.clear();
+        input.seekg(offset);
         char buffer[8192];
         do
         {
             input.read(buffer, sizeof(buffer));
             std::string_view bytes(buffer, static_cast<size_t>(input.gcount()));
+            offset += input.gcount();
             for (auto end = bytes.find('\n'); end != bytes.npos; end = bytes.find('\n'))
             {
                 partial.append(bytes.substr(0, end));
@@ -38,6 +41,7 @@ private:
     fs::path path;
     const OutputLine& emit;
     std::ifstream input;
+    std::streamoff offset = 0;
     std::string partial;
 };
 }

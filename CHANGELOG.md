@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v1.8
+
 - Code Review now includes Rust and Go findings from Cargo Clippy and Go vet. Rust and Go syntax highlighting uses the exact colors from VS Code's Dark Modern theme.
 - F7 builds the active C/C++, Rust, or Go project and opens a live build log with navigable source diagnostics.
 
@@ -28,6 +30,8 @@
 - On Linux and macOS, uncheck Ribbon to collapse it to a thin row that keeps the Command Palette button accessible. RevPad remembers the choice across launches.
 
 - On Linux and macOS, Open Folder is the second Main ribbon button. The Git Changes view groups changed files by relative folder. Switch to All Files at the top to browse the entire workspace. Drag the highlighted divider to resize the pane.
+
+Thanks to the Cppcheck team for [Cppcheck 2.22.0](https://github.com/cppcheck-opensource/cppcheck/tree/a436ca35ed1887bee789765122b65ed2d7a7e045). [RevPad v1.8 build script](https://github.com/mandala-dev/RevPad/blob/v1.8/tools/BuildReview.ps1)
 
 ## v1.7
 
