@@ -4,6 +4,12 @@ Build RevPad with the solution's default output paths. For a Windows x64 Release
 
 If a running RevPad instance prevents the linker from replacing the executable, ask the user to close RevPad. Wait for the user to confirm it is closed, then retry the build at the default path.
 
+## macOS GitHub access for Codex
+
+On the RevPad Mac, double-click `~/Desktop/Start RevPad Codex.command` and select the session to resume. The launcher loads the saved GitHub CLI credential for `mandala-dev` into `GH_TOKEN`, verifies the account, and runs `codex resume --no-daemon --yolo` in the RevPad checkout. This uses one terminal. The `--yolo` flag disables Codex approval prompts and sandboxing for that session.
+
+To check access from the resumed session, run `gh api user --jq .login` and `gh api repos/mandala-dev/RevPad --jq .permissions`. The verified session returned `mandala-dev` with both `push` and `admin` set to `true`.
+
 ## Git preparation
 
 When the user says `prep git`, `git prepare`, or makes an equivalent request, create a Windows batch file named `update-git.bat` in the repository root. Before preparing the script, review the full repository status, including staged changes, unstaged changes, and all non-ignored untracked files. Unless the user specifies a narrower scope, include every addition, modification, and deletion, including changes made by the user. Stage them from the repository root with `git add -A -- .`, commit them with a message describing the full change set, and push to `origin/main`. Follow any branch, remote, commit message, or scope the user specifies. The script should stop if a Git command fails. Run the prepared batch file immediately as part of the same request unless the user explicitly asks for preparation only. Report the result.
