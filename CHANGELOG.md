@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Code Review now includes Rust and Go findings from Cargo Clippy and Go vet. Rust and Go syntax highlighting uses the exact colors from VS Code's Dark Modern theme.
+- F7 builds the active C/C++, Rust, or Go project and opens a live build log with navigable source diagnostics.
+
 - Closing the only pristine untitled tab leaves it open. Closing the last file starts a fresh Untitled 1.
 
 - Search and toggle settings in Preferences, available from the compact toolbar or with Ctrl+Alt+Comma.

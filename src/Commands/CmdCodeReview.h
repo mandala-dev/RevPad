@@ -5,7 +5,9 @@
 class CCmdCodeReview : public ICommand
 {
 public:
-    using ICommand::ICommand;
-    UINT GetCmdId() override { return cmdCodeReview; }
+    explicit CCmdCodeReview(void* obj, UINT command = cmdCodeReview) : ICommand(obj), id(command) {}
+    UINT GetCmdId() override { return id; }
     bool Execute() override;
+private:
+    UINT id;
 };

@@ -39,7 +39,7 @@ struct SelectionDocument
             editor.StartStyling(offset, 0);
             for (auto pos = start; pos < end;)
             {
-                const auto style = static_cast<unsigned char>(source.StyleAt(pos));
+                const auto style = static_cast<unsigned char>(source.StyleIndexAt(pos));
                 if (!copied[style])
                 {
                     editor.StyleSetFont(style, source.StyleGetFont(style).c_str());
@@ -50,7 +50,7 @@ struct SelectionDocument
                     copied[style] = true;
                 }
                 auto next = pos + 1;
-                while (next < end && source.StyleAt(next) == style) ++next;
+                while (next < end && source.StyleIndexAt(next) == style) ++next;
                 editor.SetStyling(next - pos, style);
                 pos = next;
             }

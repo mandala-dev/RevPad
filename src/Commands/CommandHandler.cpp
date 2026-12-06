@@ -175,6 +175,7 @@ void CCommandHandler::Init(void* obj)
     Add<CCmdGotoLine>(obj);
     Add<CCmdDependencies>(obj);
     Add<CCmdCodeReview>(obj);
+    Add<CCmdCodeReview>(obj, cmdBuildProject);
     auto navigation = Add<CCmdGotoSymbol>(obj);
     Add<CCmdClangAction>(obj, navigation, SymbolAction::References);
     Add<CCmdClangAction>(obj, navigation, SymbolAction::Peek);

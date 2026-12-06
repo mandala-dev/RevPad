@@ -463,10 +463,10 @@ CommentStyle configureLanguage(Scintilla::ScintillaCall& editor, std::string_vie
     for (const auto& property : properties)
         if (property.lexer == lexer)
             editor.SetProperty(property.key, property.value);
+    if (language == "Go") editor.SetProperty("lexer.cpp.backquoted.strings", "1");
     auto options = optionsFor(language);
     for (const auto& [key, value] : options.properties) editor.SetProperty(key.c_str(), value.c_str());
-    for (const auto& [index, words] : options.words) editor.SetKeyWords(index, words.c_str());
-    bool cppDark = dark && language == "C/C++" && std::string_view(lexer) == "cpp";
+    bool reviewDark = dark && SyntaxPalette::supports(language, std::string_view(lexer));
     auto configured = defaultSyntaxStyles(language);
     for (auto& [index, style] : userSyntaxStyles(language)) configured[index] = std::move(style);
     for (const auto& [index, style] : configured)
@@ -477,10 +477,10 @@ CommentStyle configureLanguage(Scintilla::ScintillaCall& editor, std::string_vie
             fore = darkForeground(fore, back, style.flags);
             back = darkColor(back);
         }
-        if (cppDark)
+        if (reviewDark)
         {
-            fore = SyntaxPalette::cppForeground(index, fore);
-            back = 0x141312;
+            fore = SyntaxPalette::foreground(language, index, fore);
+            back = SyntaxPalette::background(language);
         }
         editor.StyleSetFore(index, fore);
         editor.StyleSetBack(index, back);
@@ -488,15 +488,17 @@ CommentStyle configureLanguage(Scintilla::ScintillaCall& editor, std::string_vie
         {
             editor.StyleSetFore(STYLE_DEFAULT, fore);
             editor.StyleSetBack(STYLE_DEFAULT, back);
-            if (cppDark) editor.StyleSetBack(STYLE_LINENUMBER, back);
+            if (reviewDark) editor.StyleSetBack(STYLE_LINENUMBER, back);
         }
         if (!style.font.empty()) editor.StyleSetFont(index, style.font.c_str());
         if (style.size > 0) editor.StyleSetSize(index, style.size);
-        editor.StyleSetBold(index, !cppDark && (style.flags & 1));
-        editor.StyleSetItalic(index, !cppDark && (style.flags & 2));
-        editor.StyleSetUnderline(index, !cppDark && (style.flags & 4));
+        editor.StyleSetBold(index, !reviewDark && (style.flags & 1));
+        editor.StyleSetItalic(index, !reviewDark && (style.flags & 2));
+        editor.StyleSetUnderline(index, !reviewDark && (style.flags & 4));
         editor.StyleSetEOLFilled(index, style.filled);
     }
+    for (const auto& [index, words] : options.words)
+        SyntaxPalette::setKeywords(editor, language, reviewDark, index, words.c_str());
     if (!*lexer)
         editor.StyleSetFore(0, dark ? 0xD9D1C9 : 0);
     editor.Colourise(0, -1);

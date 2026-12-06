@@ -720,7 +720,7 @@
     <ReviewArtifacts>$(TargetDir)RevPadReview.exe;$(TargetDir)cppcheck\cppcheck.exe;$(TargetDir)cppcheck\cfg\std.cfg;$(TargetDir)cppcheck\COPYING;$(TargetDir)cppcheck\NOTICES.txt</ReviewArtifacts>
   </PropertyGroup>
   <Target Name="BuildWorkspaceReview" AfterTargets="Build"
-          Inputs="$(ProjectDir)Review\Scanner.cpp;$(ProjectDir)Review\Scanner.h;$(ProjectDir)Review\ReviewWindow.cpp;$(ProjectDir)Review\ReviewIds.h;$(ProjectDir)Review\Review.rc;$(ProjectDir)Review\CMakeLists.txt;$(ProjectDir)..\tools\BuildReview.ps1;$(ProjectDir)..\tools\CppcheckRuntime.props"
+          Inputs="$(ProjectDir)Review\ProjectTools.cpp;$(ProjectDir)Review\ProjectTools.h;$(ProjectDir)Review\OutputCapture.h;$(ProjectDir)Review\ScannerPlatform.h;$(ProjectDir)Review\ScannerWin.cpp;$(ProjectDir)Review\Scanner.cpp;$(ProjectDir)Review\Scanner.h;$(ProjectDir)Review\ReviewWindow.cpp;$(ProjectDir)Review\ReviewIds.h;$(ProjectDir)Review\Review.rc;$(ProjectDir)Review\CMakeLists.txt;$(ProjectDir)..\tools\BuildReview.ps1;$(ProjectDir)..\tools\CppcheckRuntime.props"
           Outputs="$(ReviewArtifacts)">
     <Exec Command="powershell.exe -NoProfile -File &quot;$(ProjectDir)..\tools\BuildReview.ps1&quot; -Platform $(Platform) -Output &quot;$(TargetDir).&quot;" />
     <Touch Files="$(ReviewArtifacts)" />

@@ -959,7 +959,8 @@ Hold down the Shift key to show EOLs as well." Keytip="WS">
     <Command Name="cmdDependencies" LabelTitle="File Dependencies" TooltipDescription="Show incoming and outgoing C/C++ includes (F8)">
       <Command.LargeImages><Image>res/DependenciesL.png</Image></Command.LargeImages>
     </Command>
-    <Command Name="cmdCodeReview" LabelTitle="Code Review" TooltipDescription="Review workspace C/C++ code for duplicate functions, magic numbers, and Cppcheck findings">
+    <Command Name="cmdBuildProject" Id="10029" LabelTitle="Build Project" TooltipDescription="Build the active project and open compiler diagnostics" />
+    <Command Name="cmdCodeReview" LabelTitle="Code Review" TooltipDescription="Review C/C++, Rust and Go workspace code">
       <Command.LargeImages><Image>res/FindNextSelL.png</Image></Command.LargeImages>
     </Command>
     <Command Name="cmdWorkspaceChangesOnly" Id="10025" LabelTitle="Git Changes Only" TooltipTitle="Git Changes Only" TooltipDescription="Switch the workspace between changed files and all files" />
@@ -997,6 +998,7 @@ Hold down the Shift key to show EOLs as well." Keytip="WS">
           </MenuGroup>
           <MenuGroup>
             <Button CommandName="cmdConfigShortcuts" />
+            <Button CommandName="cmdBuildProject" />
             <Button CommandName="cmdSettings" />
           </MenuGroup>
           <MenuGroup>

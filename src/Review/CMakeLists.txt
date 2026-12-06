@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 
-add_library(ReviewScanner STATIC Scanner.cpp ScannerWin.cpp "${CPPCHECK_SOURCE}/externals/tinyxml2/tinyxml2.cpp")
+add_library(ReviewScanner STATIC ProjectTools.cpp Scanner.cpp ScannerWin.cpp "${CPPCHECK_SOURCE}/externals/tinyxml2/tinyxml2.cpp")
 target_include_directories(ReviewScanner PUBLIC . PRIVATE "${CPPCHECK_SOURCE}/externals/tinyxml2")
 target_link_libraries(ReviewScanner PUBLIC ole32 bcrypt)
 

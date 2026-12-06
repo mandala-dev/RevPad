@@ -1060,7 +1060,7 @@ void CScintillaWnd::SetupLexerForLang(const std::string& lang)
     const auto& keywords  = CLexStyles::Instance().GetKeywordsForLang(lang);
     const auto& theme     = CTheme::Instance();
     const bool darkSyntax = theme.IsDarkTheme() && !theme.IsHighContrastMode();
-    const bool cppDarkTheme = darkSyntax && lang == "C/C++" && lexerData.name == "cpp";
+    const bool reviewDark = darkSyntax && SyntaxPalette::supports(lang, lexerData.name);
 
     wchar_t     localeName[100];
     GetUserDefaultLocaleName(localeName, _countof(localeName));
@@ -1084,7 +1084,7 @@ void CScintillaWnd::SetupLexerForLang(const std::string& lang)
     // now set up the out own styles
     SetupDefaultStyles();
 
-    if (cppDarkTheme)
+    if (reviewDark)
     {
         m_scintilla.StyleSetFore(STYLE_LINENUMBER, RGB(0x85, 0x88, 0x89));
         m_scintilla.ResetElementColour(Scintilla::Element::SelectionText);
@@ -1135,6 +1135,7 @@ void CScintillaWnd::SetupLexerForLang(const std::string& lang)
     {
         m_scintilla.SetProperty(propName.c_str(), propValue.c_str());
     }
+    if (lang == "Go") m_scintilla.SetProperty("lexer.cpp.backquoted.strings", "1");
     auto length = m_scintilla.Length();
     m_hugeLevelReached = false;
     if (length > 500 * 1024 * 1024)
@@ -1147,10 +1148,10 @@ void CScintillaWnd::SetupLexerForLang(const std::string& lang)
     {
         auto foreground = theme.GetThemeColor(styleData.foregroundColor, true);
         auto background = theme.GetThemeColor(styleData.backgroundColor, true);
-        if (cppDarkTheme)
+        if (reviewDark)
         {
-            foreground = SyntaxPalette::cppForeground(styleId, foreground);
-            background = RGB(0x12, 0x13, 0x14);
+            foreground = SyntaxPalette::foreground(lang, styleId, foreground);
+            background = SyntaxPalette::background(lang);
         }
         else if (darkSyntax && styleData.backgroundColor == RGB(255, 255, 255))
         {
@@ -1172,17 +1173,17 @@ void CScintillaWnd::SetupLexerForLang(const std::string& lang)
         {
             m_scintilla.StyleSetFore(STYLE_DEFAULT, foreground);
             m_scintilla.StyleSetBack(STYLE_DEFAULT, background);
-            if (cppDarkTheme)
+            if (reviewDark)
                 m_scintilla.StyleSetBack(STYLE_LINENUMBER, background);
         }
         if (!styleData.fontName.empty())
             m_scintilla.StyleSetFont(styleId, CUnicodeUtils::StdGetUTF8(styleData.fontName).c_str());
 
-        if (!cppDarkTheme && (styleData.fontStyle & Fontstyle_Bold) != 0)
+        if (!reviewDark && (styleData.fontStyle & Fontstyle_Bold) != 0)
             m_scintilla.StyleSetBold(styleId, true);
-        if (!cppDarkTheme && (styleData.fontStyle & Fontstyle_Italic) != 0)
+        if (!reviewDark && (styleData.fontStyle & Fontstyle_Italic) != 0)
             m_scintilla.StyleSetItalic(styleId, true);
-        if (!cppDarkTheme && (styleData.fontStyle & Fontstyle_Underlined) != 0)
+        if (!reviewDark && (styleData.fontStyle & Fontstyle_Underlined) != 0)
             m_scintilla.StyleSetUnderline(styleId, true);
 
         if (styleData.fontSize)
@@ -1192,7 +1193,7 @@ void CScintillaWnd::SetupLexerForLang(const std::string& lang)
     }
     for (const auto& [keyWordId, keyWord] : keywords)
     {
-        m_scintilla.SetKeyWords(keyWordId - 1LL, keyWord.c_str());
+        SyntaxPalette::setKeywords(m_scintilla, lang, reviewDark, keyWordId - 1, keyWord.c_str());
     }
     m_scintilla.SetLineEndTypesAllowed(static_cast<Scintilla::LineEndType>(m_scintilla.LineEndTypesSupported()));
     CCommandHandler::Instance().OnStylesSet();

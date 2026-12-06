@@ -1,5 +1,6 @@
 #include "CodeReview.h"
 #include "ExecutablePath.h"
+#include "../Review/ProjectTools.h"
 #include "../Review/Scanner.h"
 
 #include <fstream>
@@ -21,7 +22,8 @@ std::string utf8(const std::wstring& text)
 
 struct ScanJob
 {
-    std::filesystem::path root, engine;
+    std::filesystem::path root, engine, active;
+    bool build = false;
     std::atomic_bool stop{false};
     std::mutex mutex;
     std::vector<Finding> pending;
@@ -55,13 +57,16 @@ void run(GTask* task, gpointer, gpointer data, GCancellable*)
     std::string summary;
     try
     {
-        summary = utf8(Scan(job.root, job.engine, job.stop, inGit, [&](Finding finding) {
+        auto report = [&](Finding finding) {
             std::lock_guard lock(job.mutex);
             job.pending.push_back(std::move(finding));
-        }, [&](std::wstring progress) {
+        };
+        auto status = [&](std::wstring progress) {
             std::lock_guard lock(job.mutex);
             job.status = utf8(progress);
-        }));
+        };
+        summary = utf8(job.build ? BuildProject(job.root, job.active, job.stop, report, status) :
+            Scan(job.root, job.engine, job.stop, inGit, report, status));
     }
     catch (const std::exception& error)
     {
@@ -69,7 +74,7 @@ void run(GTask* task, gpointer, gpointer data, GCancellable*)
     }
     {
         std::lock_guard lock(job.mutex);
-        job.status = job.stop ? "Scan stopped." : std::move(summary);
+        job.status = job.stop ? (job.build ? "Build stopped." : "Scan stopped.") : std::move(summary);
         job.inGit = inGit;
         job.complete = true;
     }
@@ -79,7 +84,7 @@ void run(GTask* task, gpointer, gpointer data, GCancellable*)
 void updateCount(Review& review)
 {
     auto visible = gtk_tree_model_iter_n_children(GTK_TREE_MODEL(review.filter), nullptr);
-    auto text = review.progress + "   |   " + std::to_string(visible) + " of " +
+    auto text = review.job->build ? review.progress : review.progress + "   |   " + std::to_string(visible) + " of " +
                 std::to_string(review.findings.size()) + " findings";
     gtk_label_set_text(GTK_LABEL(review.status), text.c_str());
 }
@@ -108,11 +113,12 @@ std::string locationText(const Spot& spot)
 void updateSelection(Review& review)
 {
     auto* finding = selected(review);
-    gtk_widget_set_sensitive(review.first, finding != nullptr);
+    gtk_widget_set_sensitive(review.first, finding && !finding->first.file.empty());
     gtk_widget_set_sensitive(review.second, finding && !finding->other.file.empty());
     std::string text;
     if (finding)
     {
+        if (review.job->build) text = utf8(finding->detail) + "\n";
         for (auto* spot : {&finding->first, &finding->other})
         {
             if (spot->file.empty()) continue;
@@ -185,14 +191,21 @@ void jump(Review& review, bool other)
 }
 }
 
-void showCodeReview(GtkWindow* parent, GFile* folder, OpenReviewLocation open)
+void showCodeReview(GtkWindow* parent, GFile* folder, GFile* active, bool build, OpenReviewLocation open)
 {
-    if (auto* existing = g_object_get_data(G_OBJECT(parent), "code-review"))
+    const char* key = build ? "project-build" : "code-review";
+    if (auto* existing = g_object_get_data(G_OBJECT(parent), key))
     {
-        gtk_window_present(GTK_WINDOW(existing));
-        return;
+        auto* review = static_cast<Review*>(g_object_get_data(G_OBJECT(existing), "review"));
+        if (!build || review->timer)
+        {
+            gtk_window_present(GTK_WINDOW(existing));
+            return;
+        }
+        gtk_widget_destroy(GTK_WIDGET(existing));
     }
-    auto* path = g_file_get_path(folder);
+    auto* path = folder ? g_file_get_path(folder) : nullptr;
+    auto* activePath = active ? g_file_get_path(active) : nullptr;
     std::error_code ec;
     auto executable = executablePath(ec);
 #ifdef __APPLE__
@@ -206,10 +219,10 @@ void showCodeReview(GtkWindow* parent, GFile* folder, OpenReviewLocation open)
 #endif
     auto* engine = !ec && g_file_test(bundled.c_str(), G_FILE_TEST_IS_EXECUTABLE) ?
         g_strdup(bundled.c_str()) : g_find_program_in_path("cppcheck");
-    if (!engine || !path)
+    if (!path && !activePath)
     {
         auto* message = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_CLOSE,
-            "%s", engine ? "Choose a local workspace to review." : "Code Review requires cppcheck on PATH.");
+            "%s", "Choose a local project folder.");
         gtk_dialog_run(GTK_DIALOG(message));
         gtk_widget_destroy(message);
         g_free(path);
@@ -217,19 +230,23 @@ void showCodeReview(GtkWindow* parent, GFile* folder, OpenReviewLocation open)
         return;
     }
     auto job = std::make_shared<ScanJob>();
-    job->root = path;
-    job->engine = engine;
+    try { job->root = path ? std::filesystem::path(path) : ProjectFolderForFile(activePath); }
+    catch (const std::exception&) { job->root = std::filesystem::path(activePath).parent_path(); }
+    job->engine = engine ? engine : "";
+    job->build = build;
+    if (activePath) job->active = activePath;
+    g_free(activePath);
     g_free(path);
     g_free(engine);
     auto* dialog = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(dialog), "Code Review");
+    gtk_window_set_title(GTK_WINDOW(dialog), build ? "Build Output" : "Code Review");
     gtk_window_set_transient_for(GTK_WINDOW(dialog), parent);
     gtk_window_set_destroy_with_parent(GTK_WINDOW(dialog), TRUE);
     gtk_window_set_default_size(GTK_WINDOW(dialog), 900, 480);
     auto* layout = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     gtk_container_set_border_width(GTK_CONTAINER(layout), 8);
     gtk_container_add(GTK_CONTAINER(dialog), layout);
-    auto* status = gtk_label_new("Starting Cppcheck…");
+    auto* status = gtk_label_new(build ? "Starting build…" : "Starting review…");
     gtk_label_set_ellipsize(GTK_LABEL(status), PANGO_ELLIPSIZE_MIDDLE);
     gtk_widget_set_halign(status, GTK_ALIGN_START);
     gtk_container_add(GTK_CONTAINER(layout), status);
@@ -237,7 +254,7 @@ void showCodeReview(GtkWindow* parent, GFile* folder, OpenReviewLocation open)
     gtk_container_add(GTK_CONTAINER(layout), row);
     auto* showAll = gtk_check_button_new_with_label("Show all findings");
     gtk_container_add(GTK_CONTAINER(row), showAll);
-    auto* stop = gtk_button_new_with_label("Stop scan");
+    auto* stop = gtk_button_new_with_label(build ? "Stop build" : "Stop scan");
     gtk_container_add(GTK_CONTAINER(row), stop);
     auto* first = gtk_button_new_with_label("Open location");
     gtk_container_add(GTK_CONTAINER(row), first);
@@ -264,8 +281,8 @@ void showCodeReview(GtkWindow* parent, GFile* folder, OpenReviewLocation open)
     g_signal_connect_swapped(gtk_tree_view_get_selection(view), "changed",
                              G_CALLBACK(+[](Review* review) { updateSelection(*review); }), review);
     const char* labels[] = {"Finding", "Detail", "Location", "Other location"};
-    for (int i = 0; i < 4; ++i)
-        gtk_tree_view_insert_column_with_attributes(view, -1, labels[i], gtk_cell_renderer_text_new(), "text", i, nullptr);
+    for (int i = build ? 1 : 0; i < (build ? 3 : 4); ++i)
+        gtk_tree_view_insert_column_with_attributes(view, -1, build && i == 1 ? "Build output" : labels[i], gtk_cell_renderer_text_new(), "text", i, nullptr);
     auto* scroll = gtk_scrolled_window_new(nullptr, nullptr);
     gtk_container_add(GTK_CONTAINER(scroll), GTK_WIDGET(view));
     auto* previewScroll = gtk_scrolled_window_new(nullptr, nullptr);
@@ -285,7 +302,13 @@ void showCodeReview(GtkWindow* parent, GFile* folder, OpenReviewLocation open)
     g_signal_connect(view, "row-activated", G_CALLBACK(+[](GtkTreeView*, GtkTreePath*, GtkTreeViewColumn*, gpointer data) {
         jump(*static_cast<Review*>(data), false);
     }), review);
-    g_object_set_data(G_OBJECT(parent), "code-review", dialog);
+    if (build)
+    {
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(showAll), TRUE);
+        gtk_widget_set_no_show_all(showAll, TRUE);
+        gtk_widget_set_no_show_all(second, TRUE);
+    }
+    g_object_set_data(G_OBJECT(parent), key, dialog);
     g_object_set_data_full(G_OBJECT(dialog), "review", review, [](gpointer data) { delete static_cast<Review*>(data); });
     g_signal_connect(dialog, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer data) {
         auto& review = *static_cast<Review*>(data);
@@ -293,7 +316,7 @@ void showCodeReview(GtkWindow* parent, GFile* folder, OpenReviewLocation open)
         review.job->stop = true;
         if (review.timer)
             g_source_remove(review.timer);
-        g_object_set_data(G_OBJECT(review.parent), "code-review", nullptr);
+        g_object_set_data(G_OBJECT(review.parent), review.job->build ? "project-build" : "code-review", nullptr);
     }), review);
     review->timer = g_timeout_add(100, refresh, review);
     auto* task = g_task_new(nullptr, nullptr, nullptr, nullptr);

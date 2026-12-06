@@ -1,6 +1,11 @@
 #include "../Review/Scanner.h"
 #include "../Review/ScannerPlatform.h"
+#include "../Review/OutputCapture.h"
 #include <gio/gio.h>
+#include <fcntl.h>
+#include <glib/gstdio.h>
+#include <signal.h>
+#include <unistd.h>
 #include <fstream>
 
 std::wstring Wide(const std::string& utf8)
@@ -29,20 +34,34 @@ fs::path temporaryDirectory()
 
 fs::path gitExecutable()
 {
-    auto* path = g_find_program_in_path("git");
+    return findTool("git");
+}
+
+fs::path findTool(const std::string& name)
+{
+    auto* path = g_find_program_in_path(name.c_str());
     fs::path result(path ? path : "");
     g_free(path);
     return result;
 }
 
 Result run(const fs::path& exe, const std::vector<fs::path>& arguments, const fs::path& cwd,
-           const fs::path& log, const std::atomic_bool& stop)
+           const fs::path& log, const std::atomic_bool& stop, const OutputLine& combinedOutput)
 {
     if (stop)
         throw std::runtime_error("Cancelled");
-    auto* launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDERR_SILENCE);
+    auto* launcher = g_subprocess_launcher_new(combinedOutput ? G_SUBPROCESS_FLAGS_STDERR_MERGE : G_SUBPROCESS_FLAGS_STDERR_SILENCE);
+    if (combinedOutput)
+        g_subprocess_launcher_set_child_setup(launcher, +[](gpointer) { setpgid(0, 0); }, nullptr, nullptr);
     g_subprocess_launcher_set_cwd(launcher, cwd.c_str());
-    g_subprocess_launcher_set_stdout_file_path(launcher, log.c_str());
+    // Open and truncate before spawning: a live reader must never see the previous command's log.
+    int fd = g_open(log.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0)
+    {
+        g_object_unref(launcher);
+        throw std::runtime_error("Cannot open command output");
+    }
+    g_subprocess_launcher_take_stdout_fd(launcher, fd);
     std::vector<const char*> args{exe.c_str()};
     for (const auto& arg : arguments)
         args.push_back(arg.c_str());
@@ -66,10 +85,17 @@ Result run(const fs::path& exe, const std::vector<fs::path>& arguments, const fs
     auto* tick = g_timeout_source_new(60);
     g_source_set_callback(tick, +[](gpointer) -> gboolean { return G_SOURCE_CONTINUE; }, nullptr, nullptr);
     g_source_attach(tick, context);
+    OutputCapture capture(log, combinedOutput);
+    const char* id = g_subprocess_get_identifier(process);
+    pid_t group = combinedOutput && id ? static_cast<pid_t>(g_ascii_strtoll(id, nullptr, 10)) : 0;
     while (!done)
     {
         if (stop)
+        {
+            if (group > 0) kill(-group, SIGKILL);
             g_subprocess_force_exit(process);
+        }
+        else capture.drain(false);
         g_main_context_iteration(context, TRUE);
     }
     g_source_destroy(tick);
@@ -80,6 +106,7 @@ Result run(const fs::path& exe, const std::vector<fs::path>& arguments, const fs
     g_object_unref(process);
     if (stop)
         throw std::runtime_error("Cancelled");
+    if (combinedOutput) { capture.drain(true); return {code, {}}; }
     std::ifstream in(log, std::ios::binary);
     return {code, {std::istreambuf_iterator<char>(in), {}}};
 }

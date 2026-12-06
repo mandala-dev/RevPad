@@ -199,6 +199,7 @@ std::string actionName(const std::string& name)
         {"cmdSpellCheckUpper", "spell-uppercase"},
         {"cmdSpellCheckAll", "spell-comments"},
         {"cmdNothing", "nothing"},
+        {"cmdBuildProject", "build-project"},
         {"cmdCodeReview", "review"},
     };
     if (auto it = names.find(name); it != names.end()) return it->second;

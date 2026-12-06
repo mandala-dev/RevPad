@@ -30,9 +30,9 @@ void appendRange(Contents& result, Scintilla::ScintillaCall& editor, Scintilla::
     result.plain += text;
     for (auto pos = start; pos < end;)
     {
-        const auto style = editor.StyleAt(pos);
+        const auto style = editor.StyleIndexAt(pos);
         auto next = pos + 1;
-        while (next < end && editor.StyleAt(next) == style)
+        while (next < end && editor.StyleIndexAt(next) == style)
             ++next;
         result.html += "<span style=\"color:" + color(editor.StyleGetFore(style)) +
             ";background-color:" + color(editor.StyleGetBack(style));

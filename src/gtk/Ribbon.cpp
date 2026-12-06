@@ -36,6 +36,7 @@ constexpr Command commands[] = {
     {"follow-file", "Follow File", "<Primary><Alt>w", "Main", "File"},
     {"read-only", "Read-only", "<Alt><Shift>y", "Main", "File"},
     {"review", "Code Review", "<Primary><Alt>g", "Main", "Review", "FindNextSelL.png"},
+    {"build-project", "Build Project", "F7", "Main", "Review"},
     {"dependencies", "File Dependencies", "F8", "Main", "Review", "DependenciesL.png"},
     {"show-git-changes", "Show Git Changes", "<Primary><Alt><Shift>g", "Main", "Git Changes", "GitChangesL.png"},
     {"next-change", "Next Change", "F9", "Main", "Git Changes", "NextL.png", "Next Change"},

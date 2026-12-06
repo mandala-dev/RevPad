@@ -86,7 +86,7 @@ std::string              ClipboardBase::GetHtmlSelection() const
         int p = selStart;
         do
         {
-            int s = static_cast<int>(Scintilla().StyleAt(p));
+            int s = static_cast<int>(Scintilla().StyleIndexAt(p));
             if (s != style)
             {
                 if (spanSet)

@@ -1,4 +1,5 @@
 #include "Scanner.h"
+#include "ProjectTools.h"
 #include "ReviewIds.h"
 #include <windows.h>
 #include <windowsx.h>
@@ -16,7 +17,8 @@ namespace
 {
 struct State
 {
-    fs::path             root, engine;
+    fs::path             root, engine, active;
+    bool build = false;
     HWND                 editor{}, dlg{}, list{};
     bool                 dark = false, high = false, complete = false, inGit = false;
     COLORREF             background{}, surface{}, text{}, muted{}, border{};
@@ -39,7 +41,7 @@ struct State
     void add(size_t index)
     {
         auto& f = findings[index];
-        if (!all() && !f.first.changed && !f.other.changed)
+        if (!build && !all() && !f.first.changed && !f.other.changed)
             return;
         LVITEMW item{LVIF_TEXT | LVIF_PARAM};
         item.iItem   = ListView_GetItemCount(list);
@@ -47,7 +49,7 @@ struct State
         item.lParam  = index;
         int  row     = ListView_InsertItem(list, &item);
         auto path    = [](const Spot& s) { return s.file.generic_wstring() + L":" + std::to_wstring(s.line); };
-        auto first   = path(f.first);
+        auto first   = f.first.file.empty() ? std::wstring{} : path(f.first);
         ListView_SetItemText(list, row, 1, f.detail.data());
         ListView_SetItemText(list, row, 2, first.data());
         if (!f.other.file.empty())
@@ -59,9 +61,9 @@ struct State
     void selection()
     {
         auto f = selected();
-        EnableWindow(GetDlgItem(dlg, IDC_OPEN), f != nullptr);
+        EnableWindow(GetDlgItem(dlg, IDC_OPEN), f && !f->first.file.empty());
         EnableWindow(GetDlgItem(dlg, IDC_OTHER), f && !f->other.file.empty());
-        std::wstring preview;
+        std::wstring preview = build && f ? f->detail + L"\r\n" : L"";
         if (f)
             for (auto s : {&f->first, &f->other})
                 if (!s->file.empty())
@@ -109,7 +111,7 @@ struct State
         }
         for (size_t i = first; i < findings.size(); ++i)
             add(i);
-        label += L"   |   " + std::to_wstring(ListView_GetItemCount(list)) + L" of " + std::to_wstring(findings.size()) + L" findings";
+        if (!build) label += L"   |   " + std::to_wstring(ListView_GetItemCount(list)) + L" of " + std::to_wstring(findings.size()) + L" findings";
         SetDlgItemTextW(dlg, IDC_STATUS, label.c_str());
     }
     void open(bool other)
@@ -134,7 +136,11 @@ struct State
         int width = std::max(300, w - 2 * pad - scale(20));
         int col   = 0;
         for (int percent : {17, 35, 24, 24})
-            ListView_SetColumnWidth(list, col++, width * percent / 100);
+        {
+            int buildWidths[] = {0, 76, 24, 0};
+            ListView_SetColumnWidth(list, col, width * (build ? buildWidths[col] : percent) / 100);
+            ++col;
+        }
     }
 };
 void paintButton(State& s, const DRAWITEMSTRUCT& d)
@@ -198,7 +204,13 @@ INT_PTR CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             col.cx      = 100;
             ListView_InsertColumn(s->list, i++, &col);
         }
-        SetWindowTextW(h, (L"Code Review - " + s->root.wstring()).c_str());
+        if (s->build)
+        {
+            ShowWindow(GetDlgItem(h, IDC_ALL), SW_HIDE);
+            ShowWindow(GetDlgItem(h, IDC_OTHER), SW_HIDE);
+            s->progress = L"Starting build...";
+        }
+        SetWindowTextW(h, ((s->build ? L"Build Output - " : L"Code Review - ") + s->root.wstring()).c_str());
         s->selection();
         RECT rc;
         GetClientRect(h, &rc);
@@ -208,13 +220,14 @@ INT_PTR CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             std::wstring result;
             try
             {
-                result = Scan(
-                    s->root, s->engine, s->stop, git, [s](Finding f) {std::lock_guard lock(s->mutex);s->pending.push_back(std::move(f)); },
-                    [s](std::wstring text) {std::lock_guard lock(s->mutex);s->progress=std::move(text); });
+                auto report = [s](Finding f) { std::lock_guard lock(s->mutex); s->pending.push_back(std::move(f)); };
+                auto status = [s](std::wstring text) { std::lock_guard lock(s->mutex); s->progress = std::move(text); };
+                result = s->build ? BuildProject(s->root, s->active, s->stop, report, status) :
+                                    Scan(s->root, s->engine, s->stop, git, report, status);
             }
             catch (const std::exception& e)
             {
-                result = L"Review incomplete: " + Wide(e.what());
+                result = Wide(e.what());
             }
             std::lock_guard lock(s->mutex);
             s->inGit    = git;
@@ -300,7 +313,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
 {
     int  argc;
     auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (!argv || argc != 4)
+    if (!argv || argc < 4 || argc > 6)
         return 1;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     INITCOMMONCONTROLSEX init{sizeof(init), ICC_LISTVIEW_CLASSES};
@@ -310,6 +323,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     state.engine = fs::path(argv[0]).parent_path() / L"cppcheck/cppcheck.exe";
     state.editor = reinterpret_cast<HWND>(_wcstoui64(argv[2], nullptr, 10));
     state.dark   = wcscmp(argv[3], L"dark") == 0;
+    std::wstring mode = argc >= 5 ? argv[4] : L"review";
+    state.build = mode.starts_with(L"build");
+    if (argc == 6) state.active = argv[5];
+    if (mode.ends_with(L"-file") && !state.active.empty())
+        try { state.root = ProjectFolderForFile(state.active); } catch (const std::exception&) {}
     LocalFree(argv);
     auto result = DialogBoxParamW(instance, MAKEINTRESOURCEW(IDD_REVIEW), nullptr, proc, reinterpret_cast<LPARAM>(&state));
     state.stop  = true;

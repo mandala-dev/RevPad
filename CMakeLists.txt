@@ -172,6 +172,7 @@ add_library(revpad_app STATIC
     ext/tinyexpr/tinyexpr.c
     src/gtk/Completion.cpp
     src/gtk/ScannerLinux.cpp
+    src/Review/ProjectTools.cpp
     src/Review/Scanner.cpp
     src/GitDiff.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/LanguageData.inc)
@@ -258,6 +259,8 @@ if(REVPAD_BUILD_TESTS)
     target_link_libraries(revpad_review_regression PRIVATE revpad_app)
     add_executable(revpad_gtk_regression tools/fixtures/LinuxEditorRegression.cpp)
     target_link_libraries(revpad_gtk_regression PRIVATE revpad_app)
+    add_test(NAME project_tools COMMAND revpad_gtk_regression --projects)
+    set_tests_properties(project_tools PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
     if(APPLE)
         add_test(NAME macos_editor COMMAND revpad_gtk_regression)
         add_test(NAME macos_session COMMAND revpad_gtk_regression --session)

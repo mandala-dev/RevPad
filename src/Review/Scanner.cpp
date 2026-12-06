@@ -1,4 +1,5 @@
 #include "Scanner.h"
+#include "ProjectTools.h"
 #include "ScannerPlatform.h"
 #include <climits>
 #include <cwctype>
@@ -38,22 +39,13 @@ void load(tinyxml2::XMLDocument& xml, const fs::path& path)
     if (xml.Parse(bytes.data(), bytes.size()) != XML_SUCCESS)
         throw std::runtime_error("Incomplete Cppcheck XML");
 }
-struct Temp
-{
-    fs::path path = temporaryDirectory();
-    ~Temp()
-    {
-        std::error_code ec;
-        fs::remove_all(path, ec);
-    }
-};
 using Ranges = std::map<fs::path, std::vector<std::pair<int, int>>>;
 std::wstring lower(std::wstring s)
 {
     std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) { return std::towlower(c); });
     return s;
 }
-std::vector<fs::path> files(const fs::path& root, const Temp& temp, const std::atomic_bool& stop, bool& inGit, Ranges& edits)
+std::vector<fs::path> files(const fs::path& root, const TempDirectory& temp, const std::atomic_bool& stop, bool& inGit, Ranges& edits)
 {
     auto gitPath = gitExecutable();
     auto git = [&](std::vector<fs::path> args) {
@@ -63,7 +55,11 @@ std::vector<fs::path> files(const fs::path& root, const Temp& temp, const std::a
     inGit = !gitPath.empty() && git({"rev-parse", "--is-inside-work-tree"}).output.starts_with("true");
     std::set<fs::path>                  entries;
     static const std::set<std::wstring> ext = {L".c", L".cc", L".cpp", L".cxx", L".h", L".hh", L".hpp", L".hxx", L".inl", L".ipp", L".ixx", L".cppm"};
-    auto                                add = [&](fs::path f) {if(ext.contains(lower(displayPath(f.extension()))) && fs::is_regular_file(root/f)) entries.insert(f); };
+    auto add = [&](const fs::path& file) {
+        auto extension = lower(displayPath(file.extension()));
+        if ((ext.contains(extension) || file.extension() == ".rs" || file.extension() == ".go") && fs::is_regular_file(root / file))
+            entries.insert(file);
+    };
     if (inGit)
     {
         const bool unborn = git({"rev-parse", "--verify", "HEAD"}).code != 0;
@@ -113,7 +109,7 @@ std::vector<fs::path> files(const fs::path& root, const Temp& temp, const std::a
     }
     else
     {
-        static const std::set<std::wstring> excluded = {L".git", L".vs", L".cache", L"bin", L"obj", L"build", L"packages", L"node_modules", L"third-party"};
+        static const std::set<std::wstring> excluded = {L".git", L".vs", L".cache", L"bin", L"obj", L"build", L"packages", L"node_modules", L"target", L"vendor", L"third-party"};
         for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied), end; it != end && !stop; ++it)
         {
             if (it->is_directory())
@@ -274,16 +270,31 @@ struct Analysis
 } // namespace
 std::wstring Scan(const fs::path& root, const fs::path& engine, const std::atomic_bool& stop, bool& inGit, const Report& report, const Status& status)
 {
-    Temp   temp;
+    TempDirectory temp;
     Ranges edits;
     auto   all   = files(root, temp, stop, inGit, edits);
+    std::set<fs::path> projects;
+    std::erase_if(all, [&](const fs::path& file) {
+        if (file.extension() != ".rs" && file.extension() != ".go") return false;
+        auto manifest = file.extension() == ".rs" ? "Cargo.toml" : "go.mod";
+        for (auto dir = file.parent_path();; dir = dir.parent_path())
+        {
+            if (fs::is_regular_file(root / dir / manifest))
+            {
+                projects.insert(dir / manifest);
+                return true;
+            }
+            if (dir.empty()) break;
+        }
+        projects.insert(file);
+        return true;
+    });
     bool   cOnly = std::all_of(all.begin(), all.end(), [](auto& f) {auto e=lower(displayPath(f.extension()));return e==L".c"||e==L".h"; }) &&
                  std::any_of(all.begin(), all.end(), [](auto& f) { return lower(displayPath(f.extension())) == L".c"; });
     size_t                      failed = 0, index = 0;
     std::wstring                reason;
     std::map<std::string, Spot> bodies;
-    if (!fs::is_regular_file(engine))
-        throw std::runtime_error("Cppcheck executable missing");
+
     for (auto& f : all)
     {
         if (stop)
@@ -292,6 +303,7 @@ std::wstring Scan(const fs::path& root, const fs::path& engine, const std::atomi
         auto original = root / f, copy = temp.path / (fs::path("source") += original.extension()), diag = temp.path / L"results.xml";
         try
         {
+            if (!fs::is_regular_file(engine)) throw std::runtime_error("Cppcheck executable missing");
             fs::copy_file(original, copy, fs::copy_options::overwrite_existing);
             makeWritable(copy);
             auto ext     = lower(displayPath(f.extension()));
@@ -315,6 +327,30 @@ std::wstring Scan(const fs::path& root, const fs::path& engine, const std::atomi
         for (auto& item : fs::directory_iterator(temp.path))
             fs::remove(item.path());
     }
-    return std::to_wstring(index - failed) + L" saved files reviewed" + (failed ? L"; " + std::to_wstring(failed) + L" incomplete. " + reason : L"");
+    std::wstring projectSummary;
+    std::set<std::pair<fs::path, std::wstring>> seen;
+    for (const auto& project : projects)
+    {
+        if (stop) break;
+        status(L"Reviewing " + displayPath(project));
+        try
+        {
+            auto result = ReviewProject(root / project.parent_path(), project.filename(), temp.path / "output", stop, [&](Finding f) {
+                f.first.file = f.first.file.lexically_relative(root);
+                if (f.first.file.empty() || *f.first.file.begin() == "..") return;
+                if (!seen.emplace(f.first.file, f.detail).second) return;
+                f.first.changed = !inGit;
+                auto ranges = edits.find(f.first.file);
+                if (ranges != edits.end())
+                    for (auto [a, b] : ranges->second)
+                        if (a <= f.first.line && f.first.line <= b) f.first.changed = true;
+                report(std::move(f));
+            });
+            if (!result.empty()) projectSummary += L"  " + displayPath(project) + L": " + result;
+        }
+        catch (const std::exception& e) { projectSummary += L"  " + displayPath(project) + L": " + Wide(e.what()); }
+    }
+    if (!projects.empty()) projectSummary = L"  Rust/Go targets reviewed: " + std::to_wstring(projects.size()) + projectSummary;
+    return std::to_wstring(index - failed) + L" saved files reviewed" + (failed ? L"; " + std::to_wstring(failed) + L" incomplete. " + reason : L"") + projectSummary;
 }
 

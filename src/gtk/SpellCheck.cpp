@@ -140,11 +140,11 @@ void checkVisibleSpelling(Scintilla::ScintillaCall& editor, bool enabled, bool i
                     break;
                 }
             }
-            if (!skip && editor.TagsOfStyle(editor.StyleAt(start + from)).find("keyword") != std::string::npos) skip = true;
+            if (!skip && editor.TagsOfStyle(editor.StyleIndexAt(start + from)).find("keyword") != std::string::npos) skip = true;
             if (commentsOnly && !skip)
             {
                 auto lexer = editor.Lexer();
-                auto style = editor.StyleAt(start + from);
+                auto style = editor.StyleIndexAt(start + from);
                 if (lexer == SCLEX_MARKDOWN)
                     skip = style == SCE_MARKDOWN_LINK || style == SCE_MARKDOWN_CODE ||
                            style == SCE_MARKDOWN_CODE2 || style == SCE_MARKDOWN_CODEBK;

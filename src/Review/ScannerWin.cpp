@@ -1,5 +1,6 @@
 #include "Scanner.h"
 #include "ScannerPlatform.h"
+#include "OutputCapture.h"
 #include <windows.h>
 #include <bcrypt.h>
 #include <objbase.h>
@@ -46,7 +47,7 @@ std::wstring quote(const fs::path& p)
         --n;
     return L"\"" + s + std::wstring(s.size() - n, L'\\') + L"\"";
 }
-Result run(const fs::path& exe, const std::vector<fs::path>& arguments, const fs::path& cwd, const fs::path& log, const std::atomic_bool& stop)
+Result run(const fs::path& exe, const std::vector<fs::path>& arguments, const fs::path& cwd, const fs::path& log, const std::atomic_bool& stop, const OutputLine& combinedOutput)
 {
     if (stop)
         throw std::runtime_error("Cancelled");
@@ -58,26 +59,46 @@ Result run(const fs::path& exe, const std::vector<fs::path>& arguments, const fs
     STARTUPINFOW si{sizeof(si)};
     si.dwFlags    = STARTF_USESTDHANDLES;
     si.hStdOutput = output.value;
-    si.hStdError  = nul.value;
+    si.hStdError  = combinedOutput ? output.value : nul.value;
     si.hStdInput  = nul.value;
     PROCESS_INFORMATION pi{};
     auto cmd = quote(exe);
     for (const auto& arg : arguments)
         cmd += L" " + quote(arg);
-    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, cwd.c_str(), &si, &pi))
+    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | (combinedOutput ? CREATE_SUSPENDED : 0), nullptr, cwd.c_str(), &si, &pi))
         return {GetLastError(), {}};
     Handle process{pi.hProcess}, thread{pi.hThread};
+    Handle job{nullptr};
+    if (combinedOutput)
+    {
+        job.value = CreateJobObjectW(nullptr, nullptr);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (job.value && (!SetInformationJobObject(job.value, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) ||
+                          !AssignProcessToJobObject(job.value, process.value)))
+        {
+            CloseHandle(job.value);
+            job.value = nullptr;
+        }
+        ResumeThread(thread.value);
+    }
+    OutputCapture capture(log, combinedOutput);
     while (WaitForSingleObject(process.value, 60) == WAIT_TIMEOUT)
+    {
         if (stop)
         {
-            TerminateProcess(process.value, 1);
+            if (job.value) TerminateJobObject(job.value, 1);
+            else TerminateProcess(process.value, 1);
             WaitForSingleObject(process.value, INFINITE);
             throw std::runtime_error("Cancelled");
         }
+        capture.drain(false);
+    }
     DWORD code = 1;
     GetExitCodeProcess(process.value, &code);
     CloseHandle(output.value);
     output.value = nullptr;
+    if (combinedOutput) { capture.drain(true); return {code, {}}; }
     std::ifstream in(log, std::ios::binary);
     return {code, {std::istreambuf_iterator<char>(in), {}}};
 }
@@ -92,8 +113,15 @@ std::string fingerprint(const std::string& signature)
 }
 fs::path gitExecutable()
 {
-    wchar_t path[32768];
-    auto size = SearchPathW(nullptr, L"git.exe", nullptr, 32768, path, nullptr);
+    return findTool("git");
+}
+fs::path findTool(const std::string& name)
+{
+    wchar_t path[32768], env[32768];
+    auto length = GetEnvironmentVariableW(L"PATH", env, 32768);
+    if (!length || length >= 32768) return {};
+    auto file = Wide(name) + L".exe";
+    auto size = SearchPathW(env, file.c_str(), nullptr, 32768, path, nullptr);
     return size && size < 32768 ? fs::path(path) : fs::path();
 }
 bool skipDirectory(const fs::path& path) { return GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT; }

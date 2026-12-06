@@ -132,7 +132,7 @@ void Completion::suggestClosingTag()
 
     if (editor.EndStyled() < end)
         editor.Colourise(editor.EndStyled(), end);
-    auto currentStyle = editor.StyleAt(end - 2);
+    auto currentStyle = editor.StyleIndexAt(end - 2);
     if (currentStyle == SCE_H_COMMENT || currentStyle == SCE_H_CDATA ||
         currentStyle == SCE_H_SINGLESTRING || currentStyle == SCE_H_DOUBLESTRING) return;
     Scintilla::TextToFindFull search{{end - 2, 0}, "<", {}};
@@ -141,13 +141,13 @@ void Completion::suggestClosingTag()
     {
         auto pos = search.chrgText.cpMin;
         search.chrg.cpMin = pos;
-        auto style = editor.PrimaryStyleFromStyle(editor.StyleAt(pos));
+        auto style = editor.PrimaryStyleFromStyle(editor.StyleIndexAt(pos));
         if (style != SCE_H_TAG && style != SCE_H_TAGUNKNOWN) continue;
         auto first = pos + 1;
         bool closing = editor.CharAt(first) == '/';
         if (closing) ++first;
         auto last = first;
-        while (last < end && editor.StyleAt(last) == editor.StyleAt(first))
+        while (last < end && editor.StyleIndexAt(last) == editor.StyleIndexAt(first))
         {
             auto ch = editor.CharAt(last);
             if (g_ascii_isspace(ch) || ch == '/' || ch == '>' || ch == '<') break;
@@ -167,7 +167,7 @@ void Completion::suggestClosingTag()
         auto bracket = last;
         while (bracket < end - 2)
         {
-            auto bracketStyle = editor.StyleAt(bracket);
+            auto bracketStyle = editor.StyleIndexAt(bracket);
             if (editor.CharAt(bracket) == '>' && bracketStyle != SCE_H_DOUBLESTRING &&
                 bracketStyle != SCE_H_SINGLESTRING) break;
             ++bracket;

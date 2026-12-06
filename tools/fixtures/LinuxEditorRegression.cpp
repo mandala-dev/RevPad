@@ -1,4 +1,6 @@
 #include "../../src/gtk/Application.h"
+#include "../../src/Review/ProjectTools.h"
+#include "../../src/Review/ScannerPlatform.h"
 #include "../../src/gtk/ExecutablePath.h"
 #include "../../src/gtk/Language.h"
 #include "../../src/gtk/SpellCheck.h"
@@ -142,6 +144,143 @@ void checkReview(const fs::path& home)
     gtk_widget_destroy(dialog);
     gtk_widget_destroy(GTK_WIDGET(frame));
     g_object_unref(app);
+}
+
+void checkProjectTools(const fs::path& home)
+{
+    auto root = home / "mixed project";
+    fs::create_directories(root / "native");
+    fs::create_directories(root / "rust/src");
+    fs::create_directories(root / "go");
+    std::ofstream(root / "native/CMakeLists.txt") << "cmake_minimum_required(VERSION 3.15)\nproject(example LANGUAGES CXX)\nadd_executable(example main.cpp)\n";
+    std::ofstream(root / "Cargo.toml") << "[workspace]\nmembers=['rust']\nresolver='2'\n";
+    std::ofstream(root / "rust/Cargo.toml") << "[package]\nname='example'\nversion='0.1.0'\nedition='2021'\n";
+    std::ofstream(root / "go/go.mod") << "module example.test/app\n\ngo 1.20\n";
+    const auto c = root / "small.c";
+    std::ofstream(c) << "int main() {\nreturn missing;\n}\n";
+    const auto cpp = root / "native/main.cpp", rust = root / "rust/src/main.rs", go = root / "go/main.go";
+    std::ofstream(cpp) << "int main() {\nreturn missing;\n}\n";
+    std::ofstream(rust) << "fn main() {\nlet _ = missing;\nlet _: Option<i32> = None; let _ = r\"raw\"; if false { println!(\"{}\", 42); } // note\n}\n";
+    std::ofstream(go) << "package main\nfunc main() { _ = missing }\nvar sample = `raw`\nfunc more(v int) { if true { println(42) } } // note\n";
+    auto* app = createRevPadApplication();
+    g_application_set_flags(G_APPLICATION(app), static_cast<GApplicationFlags>(G_APPLICATION_HANDLES_OPEN | G_APPLICATION_NON_UNIQUE));
+    check(g_application_register(G_APPLICATION(app), nullptr, nullptr), "Could not register build test");
+    open(app, root);
+    auto* frame = gtk_application_get_active_window(app);
+    auto* book = GTK_NOTEBOOK(childOfType(GTK_WIDGET(frame), GTK_TYPE_NOTEBOOK));
+    for (const auto& file : {c, cpp, rust, go})
+    {
+        open(app, file);
+        auto sci = editor(book);
+        sci.Colourise(0, -1);
+        if (file == rust || file == go)
+        {
+            auto text = sci.StringOfRange({0, sci.Length()});
+            auto checkColor = [&](const char* token, int expected) {
+                auto pos = text.find(token);
+                if (pos == text.npos || sci.StyleGetFore(sci.StyleIndexAt(pos)) != expected)
+                    throw std::runtime_error(file.string() + " has incorrect syntax color for " + token);
+            };
+            check(sci.StyleGetBack(sci.StyleAt(0)) == 0x1F1F1F, "Incorrect Dark Modern background");
+            checkColor(file == rust ? "fn" : "package", 0xD69C56);
+            checkColor("raw", 0x7891CE);
+            checkColor("if", 0xC086C5);
+            checkColor("println", 0xAADCDC);
+            checkColor("42", 0xA8CEB5);
+            checkColor("// note", 0x55996A);
+            checkColor(file == go ? "int)" : "Option", 0xB0C94E);
+            if (file == go)
+            {
+                auto pos = text.find("println");
+                sci.SetSel(pos, pos + 7);
+                g_action_group_activate_action(G_ACTION_GROUP(frame), "copy-formatted", nullptr);
+                auto* clipboard = gtk_widget_get_clipboard(GTK_WIDGET(frame), GDK_SELECTION_CLIPBOARD);
+                auto* copied = gtk_clipboard_wait_for_text(clipboard);
+                check(copied && std::string_view(copied) == "println", "Formatted copy lost the Go built-in");
+                g_free(copied);
+            }
+        }
+        else
+            check(sci.StyleGetFore(sci.StyleAt(0)) == 0x727BFF, "Incorrect C/C++ keyword color");
+        const char* tool = file == c ? "clang" : file == cpp ? "cmake" : file == rust ? "cargo" : "go";
+        if (ReviewPlatform::findTool(tool).empty()) continue;
+        g_action_group_activate_action(G_ACTION_GROUP(frame), "build-project", nullptr);
+        auto* dialog = GTK_WIDGET(g_object_get_data(G_OBJECT(frame), "project-build"));
+        check(dialog, "Build action did not open its output");
+        auto* view = GTK_TREE_VIEW(childOfType(dialog, GTK_TYPE_TREE_VIEW));
+        auto* model = gtk_tree_view_get_model(view);
+        GtkTreeIter iter;
+        waitFor([&] {
+            for (bool valid = gtk_tree_model_get_iter_first(model, &iter); valid; valid = gtk_tree_model_iter_next(model, &iter))
+            {
+                gchar* location = nullptr;
+                gtk_tree_model_get(model, &iter, 2, &location, -1);
+                bool match = location && file.string() + ":2" == location;
+                g_free(location);
+                if (match) return true;
+            }
+            auto* status = GTK_LABEL(childOfType(dialog, GTK_TYPE_LABEL));
+            if (std::string_view(gtk_label_get_text(status)).starts_with("Build failed"))
+            {
+                for (bool valid = gtk_tree_model_get_iter_first(model, &iter); valid; valid = gtk_tree_model_iter_next(model, &iter))
+                {
+                    gchar* detail = nullptr;
+                    gtk_tree_model_get(model, &iter, 1, &detail, -1);
+                    std::cerr << detail << '\n';
+                    g_free(detail);
+                }
+                throw std::runtime_error("No navigable diagnostic for " + file.string());
+            }
+            return false;
+        }, "Build output did not link the expected compiler error", 90);
+        gtk_tree_selection_select_iter(gtk_tree_view_get_selection(view), &iter);
+        auto* path = gtk_tree_model_get_path(model, &iter);
+        gtk_tree_view_row_activated(view, path, gtk_tree_view_get_column(view, 0));
+        gtk_tree_path_free(path);
+        check(sci.LineFromPosition(sci.CurrentPos()) == 1, "Build diagnostic opened the wrong source line");
+        gtk_widget_destroy(dialog);
+    }
+    gtk_widget_destroy(GTK_WIDGET(frame));
+    g_object_unref(app);
+    std::atomic_bool stop{false};
+    git(root, {"init", "-q"});
+    // Keep compiler-generated artifacts out of this workspace review.
+    std::ofstream(root / ".gitignore") << "build/\ntarget/\n";
+    std::ofstream(rust) << "fn main() {\n let unused_name = 42;\n}\n";
+    std::ofstream(go) << "package main\nfunc main() { return; println(42) }\n";
+    std::ofstream(c) << "int main(void) {return 0;}\n";
+    std::ofstream(cpp) << "int main() {}\n";
+    for (const auto& file : {c, cpp, rust, go})
+    {
+        const char* tool = file == c ? "clang" : file == cpp ? "cmake" : file == rust ? "cargo" : "go";
+        if (ReviewPlatform::findTool(tool).empty()) continue;
+        check(BuildProject(root, file, stop, [](Finding) {}, [](auto) {}) == L"Build succeeded",
+              "A valid fixture project failed to build");
+    }
+    auto cmake = ReviewPlatform::findTool("cmake");
+    if (!cmake.empty())
+    {
+        // The child's first line must arrive while its subprocess is still running.
+        std::ofstream(root / "slow.cmake") << "message(STARTED)\nexecute_process(COMMAND \"${CMAKE_COMMAND}\" -E sleep 15)\n";
+        auto start = g_get_monotonic_time();
+        try
+        {
+            ReviewPlatform::run(cmake, {"-P", "slow.cmake"}, root, home / "slow.log", stop, [&](const std::string& line) {
+                if (line == "STARTED") stop = true;
+            });
+        }
+        catch (const std::runtime_error&) { if (!stop) throw; }
+        check(stop && g_get_monotonic_time() - start < 10 * G_TIME_SPAN_SECOND, "Build output or cancellation was delayed");
+        stop = false;
+    }
+    bool inGit = false, rustFinding = false, goFinding = false;
+    Scan(root, {}, stop, inGit, [&](Finding f) {
+        if (!f.first.changed || f.first.line != 2) return;
+        rustFinding |= f.kind == L"Clippy" && root / f.first.file == rust;
+        goFinding |= f.kind == L"Go vet" && root / f.first.file == go;
+    }, [](auto) {});
+    if (!ReviewPlatform::findTool("cargo-clippy").empty()) check(rustFinding, "Missing changed-line Clippy finding");
+    if (!ReviewPlatform::findTool("go").empty()) check(goFinding, "Missing changed-line Go vet finding");
 }
 
 void run(const fs::path& home)
@@ -2269,6 +2408,8 @@ int main(int argc, char** argv)
         }
         if (argc == 2 && std::string_view(argv[1]) == "--review")
             checkReview(fixture.home);
+        else if (argc == 2 && std::string_view(argv[1]) == "--projects")
+            checkProjectTools(fixture.home);
         else if (argc == 2 && std::string_view(argv[1]) == "--command-line")
             checkCommandLine(fixture.home);
         else if (argc == 2 && std::string_view(argv[1]) == "--session")
