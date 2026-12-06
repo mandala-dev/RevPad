@@ -796,6 +796,12 @@ void dependencies(GSimpleAction*, GVariant*, gpointer data)
     }
 }
 
+void navigateChangedFile(GSimpleAction* action, GVariant*, gpointer data)
+{
+    auto& tab = *currentTab(data);
+    navigateWorkspaceChange(workspacePane(tab.frame), tab.file, g_str_equal(g_action_get_name(G_ACTION(action)), "previous-changed-file"));
+}
+
 void navigateChange(GSimpleAction* action, GVariant*, gpointer data)
 {
     auto& window = *currentTab(data);
@@ -1452,7 +1458,10 @@ void removeTab(EditorTab& tab, bool remember)
     tab.closing = true;
     auto* book = notebook(tab.frame);
     if (gtk_notebook_get_n_pages(book) == 1)
+    {
+        g_object_set_data(G_OBJECT(book), "untitled-count", nullptr);
         showWindow(gtk_window_get_application(GTK_WINDOW(tab.frame)), nullptr);
+    }
     if (remember || tab.keepDraft)
     {
         auto& closed = closedTabs(tab.frame);
@@ -1465,6 +1474,10 @@ void removeTab(EditorTab& tab, bool remember)
 
 bool closeTab(EditorTab& tab)
 {
+    if (gtk_notebook_get_n_pages(notebook(tab.frame)) == 1 && !tab.file && !tab.modified() &&
+        tab.draftPath.empty() && tab.waiters.empty() && tab.editor.Length() == 0 &&
+        !tab.editor.CanUndo() && !tab.editor.CanRedo())
+        return true;
     if (cancelClose(tab) || !finishClose(tab))
         return false;
     removeTab(tab, tab.file != nullptr);
@@ -1563,8 +1576,6 @@ void tabCommand(GSimpleAction* action, GVariant* parameter, gpointer data)
         for (int remaining = gtk_notebook_get_n_pages(book); remaining > 0; --remaining)
         {
             auto* tab = currentTab(data);
-            if (remaining == 1 && !tab->file && !tab->modified() && !tab->editor.Length())
-                break;
             if (!closeTab(*tab))
                 break;
         }
@@ -2296,6 +2307,7 @@ GtkWidget* createWindow(GtkApplication* app)
     g_object_set_data_full(G_OBJECT(frame), "clang-client", new ClangLookup,
         [](gpointer data) { delete static_cast<ClangLookup*>(data); });
     const GActionEntry entries[] = {{"quit", +[](GSimpleAction*, GVariant*, gpointer window) { gtk_window_close(GTK_WINDOW(window)); }}, {"page-setup", printTab}, {"print-now", printTab}, {"print", printTab}, {"reload", reload}, {"reload-as", reload}, {"save-all", saveAll}, {"restore-session", sessionCommand}, {"save-session-drafts", sessionCommand, nullptr, "true"}, {"restore-on-start", sessionCommand, nullptr, "false"}, {"reopen", reopen}, {"recent-files", recent}, {"recent-folders", recent},{"palette", palette},
+        {"configuration", +[](GSimpleAction*, GVariant*, gpointer frame) { showConfiguration(GTK_WINDOW(frame)); }},
         {"run", +[](GSimpleAction*, GVariant*, gpointer data) {
             auto* model = g_menu_new();
             populateLaunchMenu(model);
@@ -2327,7 +2339,7 @@ GtkWidget* createWindow(GtkApplication* app)
         {"toggle-overtype", editAction}, {"select-zoom", selectZoom, "i"}, {"zoom-in", editAction}, {"zoom-out", editAction}, {"zoom-reset", editAction},
         {"follow-file", editAction, nullptr, "false"}, {"read-only", editAction, nullptr, "false"}, {"configure-shortcuts", configureShortcuts}, {"syntax-language", editAction}, {"functions", editAction}, {"document-format", editAction}, {"new-defaults", editAction}, {"auto-save", editAction, nullptr, "false"}, {"spell-check", editAction, nullptr, "false"}, {"spell-language", editAction}, {"spell-correct", editAction}, {"spell-comments", editAction, nullptr, "false"}, {"spell-uppercase", editAction, nullptr, "true"}, {"auto-braces", editAction, nullptr, "true"}, {"automatic-completion", editAction, nullptr, "true"}, {"completion", editAction}, {"snippet", editAction}, {"configure-snippets", editAction}, {"configure-styles", editAction}, {"multi-edit", editAction}, {"font", editAction}, {"font-smoothing", editAction, nullptr, "false"}, {"right-margin", editAction}, {"indentation-guides", editAction, nullptr, "true"}, {"line-numbers", editAction, nullptr, "true"}, {"theme", editAction, nullptr, "true"}, {"system-theme", editAction, nullptr, "false"}, {"wrap-indent", editAction, nullptr, "false"}, {"wrap", editAction, nullptr, "false"}, {"whitespace", editAction, nullptr, "false"}, {"eol", editAction, nullptr, "false"}, {"brace", editAction}, {"select-braces", editAction},
         {"peek", lookupSymbol}, {"back", historyJump}, {"forward", historyJump}, {"dependencies", dependencies}, {"review", codeReview}, {"corresponding", lookupSymbol}, {"definition", lookupSymbol}, {"references", lookupSymbol}, {"find-folder", searchFolder}, {"find-file", searchFolder}, {"reveal-file", workspaceAction}, {"workspace", workspaceAction}, {"open-folder", workspaceAction}, {"select-tab", tabCommand, "i"}, {"tab-list", tabCommand}, {"close-all", tabCommand}, {"close-others", tabCommand}, {"close", tabCommand}, {"next-tab", tabCommand}, {"previous-tab", tabCommand},
-                                    {"show-git-changes", editAction, nullptr, "true"}, {"next-change", navigateChange}, {"previous-change", navigateChange}, {"new", newDocument}, {"new-copy", newDocument}, {"goto", goToLine}, {"open", chooseFile}, {"save", save}, {"save-as", save}, {"undo", history}, {"redo", history},
+                                    {"show-git-changes", editAction, nullptr, "true"}, {"next-change", navigateChange}, {"previous-change", navigateChange}, {"next-changed-file", navigateChangedFile}, {"previous-changed-file", navigateChangedFile}, {"new", newDocument}, {"new-copy", newDocument}, {"goto", goToLine}, {"open", chooseFile}, {"save", save}, {"save-as", save}, {"undo", history}, {"redo", history},
                                     {"regex-capture", findAction}, {"replace", findAction}, {"replace-one", findAction}, {"replace-all", findAction}, {"find", findAction}, {"find-selected-next", findAction}, {"find-selected-previous", findAction}, {"find-next", findAction}, {"find-previous", findAction}};
     for (auto entry : entries)
     {
@@ -2575,7 +2587,7 @@ void openDocument(GtkApplication* app, GFile* file, const Draft* draft, MissingF
             window->recoveredName = "Untitled " + std::to_string(++number);
             used = false;
             for (int i = 0; i < gtk_notebook_get_n_pages(book); ++i)
-                if (tabAt(book, i)->recoveredName == window->recoveredName)
+                if (!tabAt(book, i)->closing && tabAt(book, i)->recoveredName == window->recoveredName)
                     used = true;
         } while (used);
         g_object_set_data(G_OBJECT(book), "untitled-count", GUINT_TO_POINTER(number));

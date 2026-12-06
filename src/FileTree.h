@@ -56,6 +56,7 @@ public:
     bool         Init(HINSTANCE hInst, HWND hParent);
     const GitStatusMap* gitMarks = nullptr;
     void UpdateGitLabels();
+    void NavigateChangedFile(bool previous);
     void ApplyWorkspaceMode(unsigned generation, bool changesOnly);
     bool NeedsWorkspaceMode() const { return m_chooseView; }
     void SetChangesOnly(bool enabled);
@@ -98,6 +99,7 @@ protected:
     void OnClose() override;
 
 private:
+    std::vector<std::wstring> ChangedFilePaths() const;
     bool                               m_chooseView = false;
     bool                               m_changesOnly = false;
     bool                               m_refreshAfterListing = false;

@@ -251,7 +251,7 @@ void GitChanges::navigate(bool previous)
     auto& editor = state->editor;
     auto line = editor.LineFromPosition(editor.CurrentPos());
     const auto& hunks = state->overlay.hunks;
-    int target = previous ? hunks.back().line : hunks.front().line;
+    int target = -1;
     if (previous)
     {
         for (auto it = hunks.rbegin(); it != hunks.rend(); ++it)
@@ -262,6 +262,7 @@ void GitChanges::navigate(bool previous)
         for (const auto& hunk : hunks)
             if (hunk.line > line) { target = hunk.line; break; }
     }
+    if (target < 0) return;
     revealPosition(editor, editor.PositionFromLine(target));
     if (target != previousPreview) showDeletion(target);
 }

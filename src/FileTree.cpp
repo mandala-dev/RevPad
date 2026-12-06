@@ -17,6 +17,7 @@
 
 #include "stdafx.h"
 #include "FileTree.h"
+#include "ChangedFileNavigation.h"
 #include "RevPadUI.h"
 #include "DarkModeHelper.h"
 #include "DirFileEnum.h"
@@ -577,10 +578,10 @@ void CFileTree::Refresh(HTREEITEM refreshRoot, bool force /*= false*/, bool expa
         auto data = std::make_unique<FileTreeData>();
         data->refreshPath = m_path;
         data->refreshRoot = TVI_ROOT;
-        for (auto it = gitMarks->rbegin(); it != gitMarks->rend(); ++it)
+        const auto files = ChangedFilePaths();
+        for (auto it = files.rbegin(); it != files.rend(); ++it)
         {
-            const auto& [path, mark] = *it;
-            if (mark.folder || !PathIsChild(m_path, path)) continue;
+            const auto& path = *it;
             auto item = std::make_unique<FileTreeItem>();
             item->path = path;
             auto start = m_path.size();
@@ -1025,6 +1026,38 @@ static std::wstring GitItemLabel(const FileTreeItem& item, const GitStatusMap* m
         }
     }
     return label;
+}
+
+std::vector<std::wstring> CFileTree::ChangedFilePaths() const
+{
+    std::vector<std::wstring> paths;
+    if (gitMarks && !m_path.empty())
+        for (const auto& [path, mark] : *gitMarks)
+            if (!mark.folder && PathIsChild(m_path, path))
+                paths.push_back(path);
+    return paths;
+}
+
+void CFileTree::NavigateChangedFile(bool previous)
+{
+    const auto files = ChangedFilePaths();
+    const auto current = HasActiveDocument() ? GetActiveDocument().m_path : std::wstring{};
+    auto found = std::find_if(files.begin(), files.end(), [&](const auto& path) {
+        return CPathUtils::PathCompare(path, current) == 0;
+    });
+    openAdjacentChangedFile(files.size(), found - files.begin(), previous, [&](size_t i) {
+        const auto& path = files[i];
+        auto attributes = GetFileAttributesW(path.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) return false;
+        if (OpenFile(path.c_str(), OpenFlags::AddToMRU | OpenFlags::IgnoreIfMissing) < 0) return false;
+        if (m_changesOnly)
+            if (auto item = GetItemForPath(path))
+            {
+                TreeView_SelectItem(*this, item);
+                TreeView_EnsureVisible(*this, item);
+            }
+        return true;
+    });
 }
 
 void CFileTree::SetChangesOnly(bool enabled)

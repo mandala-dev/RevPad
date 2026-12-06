@@ -817,7 +817,7 @@ Hold down the Shift key to show EOLs as well." Keytip="WS">
       </Command.SmallImages>
     </Command>
     <Command Name="cmdGroupAutocomplete" />
-    <Command Name="cmdSettings" LabelTitle="Advanced Settings" TooltipTitle="configure advanced settings" TooltipDescription="configure advanced settings">
+    <Command Name="cmdSettings" LabelTitle="Preferences" TooltipTitle="Preferences" TooltipDescription="Search and change RevPad settings">
       <Command.SmallImages>
         <Image>res/settings.png</Image>
       </Command.SmallImages>
@@ -940,6 +940,8 @@ Hold down the Shift key to show EOLs as well." Keytip="WS">
     <Command Name="cmdShowGitChanges" LabelTitle="Show Git Changes" TooltipDescription="Compare the current editor buffer with HEAD">
       <Command.LargeImages><Image>res/GitChangesL.png</Image></Command.LargeImages>
     </Command>
+    <Command Name="cmdNextChangedFile" Id="10027" LabelTitle="Next Changed File" />
+    <Command Name="cmdPrevChangedFile" Id="10028" LabelTitle="Previous Changed File" />
     <Command Name="cmdNextGitChange" LabelTitle="Next Git Change">
       <Command.LargeImages><Image>res/NextL.png</Image></Command.LargeImages>
     </Command>
@@ -995,7 +997,7 @@ Hold down the Shift key to show EOLs as well." Keytip="WS">
           </MenuGroup>
           <MenuGroup>
             <Button CommandName="cmdConfigShortcuts" />
-            <!--<Button CommandName="cmdSettings" />-->
+            <Button CommandName="cmdSettings" />
           </MenuGroup>
           <MenuGroup>
             <Button CommandName="cmdExit" />
@@ -1473,6 +1475,7 @@ Hold down the Shift key to show EOLs as well." Keytip="WS">
           <QuickAccessToolbar.ApplicationDefaults>
             <Button CommandName="cmdOpen" ApplicationDefaults.IsChecked="true"/>
             <Button CommandName="cmdSave" ApplicationDefaults.IsChecked="true"/>
+            <Button CommandName="cmdSettings" ApplicationDefaults.IsChecked="true"/>
             <Button CommandName="cmdClose" ApplicationDefaults.IsChecked="false"/>
             <Button CommandName="cmdNew" ApplicationDefaults.IsChecked="false"/>
             <DropDownGallery CommandName="cmdTabList" Type="Items" ItemHeight="16" ItemWidth="16" ApplicationDefaults.IsChecked="true">

@@ -3,6 +3,7 @@
 #include "Launch.h"
 #include "Preferences.h"
 
+#include <algorithm>
 #include <iterator>
 #include <string>
 #include <string_view>
@@ -39,6 +40,8 @@ constexpr Command commands[] = {
     {"show-git-changes", "Show Git Changes", "<Primary><Alt><Shift>g", "Main", "Git Changes", "GitChangesL.png"},
     {"next-change", "Next Change", "F9", "Main", "Git Changes", "NextL.png", "Next Change"},
     {"previous-change", "Previous Change", "F10", "Main", "Git Changes", "PrevL.png", "Previous Change"},
+    {"next-changed-file", "Next Changed File", "<Shift>F9", "Main", "Git Changes"},
+    {"previous-changed-file", "Previous Changed File", "<Shift>F10", "Main", "Git Changes"},
     {"paste", "Paste", "<Shift>Insert", "Main", "Clipboard", "Paste.png"},
     {"copy", "Copy", "<Primary>Insert", "Main", "Clipboard", "Copy.png"},
     {"cut", "Cut", "<Shift>Delete", "Main", "Clipboard", "Cut.png"},
@@ -139,6 +142,7 @@ constexpr Command commands[] = {
     {"zoom-in", "Zoom In", "<Primary>plus|<Primary>equal|<Primary>KP_Add", "Other", "Zoom", "zoom-in"},
     {"zoom-out", "Zoom Out", "<Primary>minus|<Primary>KP_Subtract", "Other", "Zoom", "zoom-out"},
     {"zoom-reset", "Actual Size", "<Primary>0|<Primary>KP_0", "Other", "Zoom", "zoom-original"},
+    {"configuration", "Preferences", "<Primary><Alt>comma"},
     {"toggle-ribbon", "Show or Hide Ribbon", "<Primary>F1"},
     {"save-all", "Save All", "<Primary><Shift>s"},
     {"auto-save", "Auto Save", "<Alt><Shift>a"},
@@ -461,7 +465,8 @@ GtkWidget* createRibbon(GtkWindow* frame)
     auto* header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     auto* toggle = gtk_check_button_new_with_label("Ribbon");
     gtk_widget_set_name(toggle, "ribbon-toggle");
-    auto* toggleAction = g_simple_action_new("toggle-ribbon", nullptr);
+    auto* toggleAction = g_simple_action_new_stateful("toggle-ribbon", nullptr,
+        g_variant_new_boolean(Preferences::get().flag("show-ribbon", true)));
     g_signal_connect_object(toggleAction, "activate", G_CALLBACK(gtk_button_clicked), toggle, G_CONNECT_SWAPPED);
     g_action_map_add_action(G_ACTION_MAP(frame), G_ACTION(toggleAction));
     g_object_unref(toggleAction);
@@ -479,14 +484,18 @@ GtkWidget* createRibbon(GtkWindow* frame)
     g_strfreev(accels);
     gtk_widget_set_margin_start(toggle, 4);
     gtk_box_pack_start(GTK_BOX(header), toggle, FALSE, FALSE, 0);
-    auto* palette = gtk_button_new_with_label("Command Palette");
-    gtk_button_set_relief(GTK_BUTTON(palette), GTK_RELIEF_NONE);
-    gtk_style_context_add_class(gtk_widget_get_style_context(palette), "revpad-command");
-    gtk_actionable_set_action_name(GTK_ACTIONABLE(palette), "win.palette");
-    for (const auto& command : commands)
-        if (g_str_equal(command.action, "palette"))
-            gtk_widget_set_tooltip_text(palette, ("Command Palette (" + shortcutLabel(command) + ")").c_str());
-    gtk_box_pack_start(GTK_BOX(header), palette, FALSE, FALSE, 0);
+    for (const auto* action : {"palette", "configuration"})
+    {
+        const char* title = g_str_equal(action, "palette") ? "Command Palette" : "Preferences";
+        auto* button = gtk_button_new_with_label(title);
+        gtk_button_set_relief(GTK_BUTTON(button), GTK_RELIEF_NONE);
+        gtk_style_context_add_class(gtk_widget_get_style_context(button), "revpad-command");
+        gtk_actionable_set_action_name(GTK_ACTIONABLE(button), (std::string("win.") + action).c_str());
+        for (const auto& command : commands)
+            if (g_str_equal(command.action, action))
+                gtk_widget_set_tooltip_text(button, (std::string(title) + " (" + shortcutLabel(command) + ")").c_str());
+        gtk_box_pack_start(GTK_BOX(header), button, FALSE, FALSE, 0);
+    }
     gtk_box_pack_start(GTK_BOX(header), switcher, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(layout), header, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(layout), stack, FALSE, FALSE, 0);
@@ -543,9 +552,11 @@ GtkWidget* createRibbon(GtkWindow* frame)
         gtk_widget_set_no_show_all(part, TRUE);
         g_object_bind_property(toggle, "active", part, "visible", G_BINDING_SYNC_CREATE);
     }
-    g_signal_connect(toggle, "toggled", G_CALLBACK(+[](GtkToggleButton* button, gpointer) {
-        Preferences::get().setFlag("show-ribbon", gtk_toggle_button_get_active(button));
-    }), nullptr);
+    g_signal_connect_object(toggle, "toggled", G_CALLBACK(+[](GtkToggleButton* button, gpointer action) {
+        bool visible = gtk_toggle_button_get_active(button);
+        Preferences::get().setFlag("show-ribbon", visible);
+        g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_boolean(visible));
+    }), toggleAction, G_CONNECT_DEFAULT);
     return layout;
 }
 
@@ -575,4 +586,23 @@ void chooseCommand(GtkWindow* parent)
         g_action_group_activate_action(G_ACTION_GROUP(parent), custom[selected - available.size()].c_str(), nullptr);
     else if (selected >= 0)
         g_action_group_activate_action(G_ACTION_GROUP(parent), available[selected]->action, nullptr);
+}
+
+void showConfiguration(GtkWindow* parent)
+{
+    std::vector<ChoiceRow> options;
+    auto* actions = G_ACTION_GROUP(parent);
+    for (const auto& command : commands)
+    {
+        // Follow File and Read-only belong to the current document.
+        if (g_str_equal(command.action, "follow-file") || g_str_equal(command.action, "read-only")) continue;
+        auto* type = g_action_group_get_action_state_type(actions, command.action);
+        if (!type || !g_variant_type_equal(type, G_VARIANT_TYPE_BOOLEAN)) continue;
+        const char* title = command.title;
+        if (g_str_equal(command.action, "toggle-ribbon")) title = "Show Ribbon";
+        if (g_str_equal(command.action, "theme")) title = "Dark Mode";
+        options.push_back({title, std::string("win.") + command.action});
+    }
+    std::sort(options.begin(), options.end(), [](const auto& a, const auto& b) { return a.title < b.title; });
+    showSwitchList(parent, options);
 }

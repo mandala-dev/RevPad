@@ -20,44 +20,26 @@
 #include "BaseDialog.h"
 #include "DlgResizer.h"
 
-enum class SettingType
-{
-    Boolean,
-    Number,
-    String,
-    None,
-};
-
-union SettingDefaultValue
-{
-    bool    b;
-    LPCTSTR s;
-    DWORD   l;
-};
-
 struct SettingData
 {
-    std::wstring        section;
-    std::wstring        key;
-    std::wstring        name;
-    std::wstring        description;
-    SettingType         type;
-    SettingDefaultValue def;
+    std::wstring name, description;
+    const wchar_t* section = nullptr;
+    const wchar_t* key = nullptr;
+    UINT command = 0;
 };
 
 class CSettingsDlg : public CDialog
 {
 public:
-    CSettingsDlg();
+    CSettingsDlg() = default;
     ~CSettingsDlg() = default;
 
 protected:
     LRESULT CALLBACK DlgFunc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam) override;
-    LRESULT          DoCommand(int id, int msg);
-    LRESULT          DoListNotify(LPNMITEMACTIVATE lpNMItemActivate);
     void             InitSettingsList();
 
 private:
+    bool                     m_populating = false;
     CDlgResizer              m_resizer;
     std::vector<SettingData> m_settings;
 };

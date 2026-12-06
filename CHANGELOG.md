@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+- Closing the only pristine untitled tab leaves it open. Closing the last file starts a fresh Untitled 1.
+
+- Search and toggle settings in Preferences, available from the compact toolbar or with Ctrl+Alt+Comma.
+
+- Shift+F9 and Shift+F10 open the next or previous file in the workspace’s Git Changes list.
+
 - On Linux and macOS, the active editor updates Git change markers after an external commit, including while it has unsaved edits.
 
-- F9 goes to the next Git change and F10 to the previous one. Opening a workspace selects Git Changes for tracked edits and All Files for clean, untracked-only, or non-Git folders.
+- F9 goes to the next Git change and F10 to the previous one, stopping at either end of the file. Opening a workspace selects Git Changes for tracked edits and All Files for clean, untracked-only, or non-Git folders.
 
 - Deleted Git lines appear in a transient popup. Scrolling, switching focus, or running another command dismisses it.
 

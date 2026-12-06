@@ -1595,12 +1595,14 @@ void CMainWindow::NavigateGitChange(bool forward)
     if (forward)
     {
         auto it = std::find_if(hunks.begin(), hunks.end(), [line](const auto& hunk) { return hunk.line > line; });
-        target = it == hunks.end() ? hunks.front().line : it->line;
+        if (it == hunks.end()) return;
+        target = it->line;
     }
     else
     {
         auto it = std::find_if(hunks.rbegin(), hunks.rend(), [line](const auto& hunk) { return hunk.line < line; });
-        target = it == hunks.rend() ? hunks.back().line : it->line;
+        if (it == hunks.rend()) return;
+        target = it->line;
     }
     sci.EnsureVisible(target);
     sci.GotoLine(target);
@@ -1988,6 +1990,11 @@ LRESULT CMainWindow::DoCommand(WPARAM wParam, LPARAM lParam)
             ClearGitOverlay();
             g_pFramework->InvalidateUICommand(id, UI_INVALIDATIONS_PROPERTY, &UI_PKEY_BooleanValue);
             break;
+        case cmdNextChangedFile:
+        case cmdPrevChangedFile:
+            m_fileTree.NavigateChangedFile(id == cmdPrevChangedFile);
+            SetFocus(m_editor);
+            break;
         case cmdNextGitChange:
         case cmdPrevGitChange:
             NavigateGitChange(id == cmdNextGitChange);
@@ -2037,7 +2044,7 @@ LRESULT CMainWindow::DoCommand(WPARAM wParam, LPARAM lParam)
         case cmdSettings:
         {
             CSettingsDlg dlg;
-            dlg.DoModal(g_hRes, IDD_SETTINGS, *this);
+            dlg.DoModal(g_hInst, IDD_SETTINGS, *this);
         }
         break;
         case cmdAutocompleteConfig:
@@ -2106,6 +2113,7 @@ bool CMainWindow::Initialize()
     CCommandHandler::Instance().AddCommand(cmdPasteHistory);
     CCommandHandler::Instance().AddCommand(cmdTabListDropdownMenu);
     CCommandHandler::Instance().AddCommand(cmdAbout);
+    CCommandHandler::Instance().AddCommand(cmdSettings);
 
     m_editor.Init(hResource, *this);
     DragAcceptFiles(m_editor, TRUE);
@@ -2989,6 +2997,9 @@ bool CMainWindow::CloseTab(int closingTabIndex, bool force /* = false */, bool q
     auto             currentTabId = m_tabBar.GetCurrentTabId();
     const CDocument& closingDoc   = m_docManager.GetDocumentFromID(closingTabId);
     const bool modified = closingDoc.m_bIsDirty || closingDoc.m_bNeedsSaving;
+    if (!quitting && !force && m_tabBar.GetItemCount() == 1 && closingDoc.m_path.empty() && !modified &&
+        m_editor.Scintilla().Length() == 0 && !m_editor.Scintilla().CanUndo() && !m_editor.Scintilla().CanRedo())
+        return true;
     const auto section = SysInfo::Instance().IsUACEnabled() && SysInfo::Instance().IsElevated() ? L"TabSessionElevated" : L"TabSession";
     const bool keepOnExit = closingDoc.m_path.empty() || CIniSettings::Instance().GetInt64(section, L"handlemodified", 1) != 0;
     const bool keepDraft = quitting && modified && keepOnExit && SnapshotDraft(closingTabId);
@@ -3044,6 +3055,7 @@ bool CMainWindow::CloseTab(int closingTabIndex, bool force /* = false */, bool q
     }
     else if (tabCount == 0 && !quitting)
     {
+        m_newCount = 0;
         EnsureAtLeastOneTab();
         return true;
     }

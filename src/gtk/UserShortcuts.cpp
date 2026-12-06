@@ -83,8 +83,11 @@ std::string actionName(const std::string& name)
 {
     static const std::unordered_map<std::string, std::string> names{
         {"cmdDependencies", "dependencies"},
+        {"cmdNextChangedFile", "next-changed-file"},
+        {"cmdPrevChangedFile", "previous-changed-file"},
         {"cmdNextGitChange", "next-change"},
         {"cmdPrevGitChange", "previous-change"},
+        {"cmdSettings", "configuration"},
         {"cmdCommandPalette", "palette"},
         {"cmdFileTree", "workspace"},
         {"cmdFindFile", "find-file"},

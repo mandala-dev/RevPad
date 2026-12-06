@@ -9,4 +9,5 @@ void setWorkspaceFolder(GtkWidget* pane, GFile* directory, bool remember = true)
 GFile* workspaceFolder(GtkWidget* pane);
 void pollWorkspaceStatus(GtkWidget* pane);
 void refreshWorkspaceStatus(GtkWidget* pane);
+void navigateWorkspaceChange(GtkWidget* pane, GFile* current, bool previous);
 void revealWorkspaceFile(GtkWidget* pane, GFile* file);

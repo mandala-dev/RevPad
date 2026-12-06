@@ -2,6 +2,9 @@
 
 RevPad is a lightweight editor for reviewing C and C++ changes in a local Git checkout. When a coding agent hands you a patch, open the folder and start with the first change. If you usually assemble your review tools from VS Code extensions, RevPad puts the diff, code navigation, and static analysis in one editor.
 
+> [!NOTE]
+> We proudly built RevPad with the help of **OpenAI Codex**.
+
 **[Download RevPad for Windows, Linux, or Apple Silicon Macs](https://github.com/mandala-dev/RevPad/releases/latest)**
 
 - **Read the patch in context.** Step between changed lines, click a deletion marker to see what was removed, and edit the surrounding code. The diff updates as you type.

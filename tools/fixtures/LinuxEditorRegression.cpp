@@ -223,7 +223,9 @@ void run(const fs::path& home)
     };
     checkNavigationKey("F9", "win.next-change");
     checkNavigationKey("F10", "win.previous-change");
-    auto pressFunctionKey = [&](guint keyval) {
+    checkNavigationKey("<Shift>F9", "win.next-changed-file");
+    checkNavigationKey("<Shift>F10", "win.previous-changed-file");
+    auto pressFunctionKey = [&](guint keyval, guint modifiers = 0) {
         GdkKeymapKey* keys = nullptr;
         gint count = 0;
         auto* keymap = gdk_keymap_get_for_display(gtk_widget_get_display(GTK_WIDGET(initialFrame)));
@@ -232,6 +234,7 @@ void run(const fs::path& home)
         event.type = GDK_KEY_PRESS;
         event.window = gtk_widget_get_window(GTK_WIDGET(initialFrame));
         event.keyval = keyval;
+        event.state = modifiers;
         event.hardware_keycode = keys[0].keycode;
         event.group = keys[0].group;
         g_free(keys);
@@ -244,12 +247,19 @@ void run(const fs::path& home)
     while (g_main_context_iteration(nullptr, FALSE)) {}
     check(previewEditor.CallTipActive(), "F9's own scroll dismissed its deletion preview");
     pressFunctionKey(GDK_KEY_F9);
-    check(!previewEditor.CallTipActive(), "F9 reopened the same deletion preview on wraparound");
+    check(!previewEditor.CallTipActive(), "F9 left the previous deletion preview open");
+    previewEditor.GotoLine(100);
+    pressFunctionKey(GDK_KEY_F9);
+    check(previewEditor.LineFromPosition(previewEditor.CurrentPos()) == 100, "F9 wrapped past the last change");
     pressFunctionKey(GDK_KEY_F10);
     check(previewEditor.CallTipActive(), "F10 did not open the deletion preview");
     previewAction("copy-name");
     check(!previewEditor.CallTipActive(), "A command left deleted code visible");
+    previewEditor.GotoLine(20);
+    pressFunctionKey(GDK_KEY_F10);
+    check(previewEditor.LineFromPosition(previewEditor.CurrentPos()) == 20, "F10 wrapped before the first change");
     previewAction("next-change");
+    check(previewEditor.CallTipActive(), "Next Change did not show deleted code");
     previewEditor.SetFirstVisibleLine(0);
     waitFor([&] { return !previewEditor.CallTipActive(); }, "Scrolling left deleted code visible");
     previewEditor.InsertText(0, "// unsaved edit\n");
@@ -276,6 +286,44 @@ void run(const fs::path& home)
     gtk_widget_show_all(ribbon);
     check(!gtk_widget_get_visible(tabs) && !gtk_widget_get_visible(commands) && gtk_widget_get_visible(GTK_WIDGET(ribbonToggle)) &&
           !Preferences::get().flag("show-ribbon", true), "Collapsed ribbon did not retain only its toggle");
+    auto* ribbonHeader = gtk_widget_get_parent(GTK_WIDGET(ribbonToggle));
+    auto* buttons = gtk_container_get_children(GTK_CONTAINER(ribbonHeader));
+    auto* config = GTK_BUTTON(g_list_nth_data(buttons, 2));
+    check(config && gtk_widget_get_visible(GTK_WIDGET(config)) &&
+          g_strcmp0(gtk_button_get_label(config), "Preferences") == 0 &&
+          g_strcmp0(gtk_actionable_get_action_name(GTK_ACTIONABLE(config)), "win.configuration") == 0,
+          "Preferences must be the third control on the collapsed ribbon");
+    g_list_free(buttons);
+    g_idle_add(+[](gpointer data) -> gboolean {
+        auto* frame = GTK_WINDOW(data);
+        auto* dialogs = gtk_window_list_toplevels();
+        for (auto* item = dialogs; item; item = item->next)
+        {
+            if (!GTK_IS_DIALOG(item->data) || gtk_window_get_transient_for(GTK_WINDOW(item->data)) != frame) continue;
+            auto* dialog = GTK_WIDGET(item->data);
+            auto* filter = GTK_ENTRY(childOfType(dialog, GTK_TYPE_SEARCH_ENTRY));
+            auto* list = GTK_LIST_BOX(childOfType(dialog, GTK_TYPE_LIST_BOX));
+            gtk_entry_set_text(filter, "line numbers");
+            auto* row = gtk_list_box_get_selected_row(list);
+            auto* toggle = GTK_TOGGLE_BUTTON(gtk_bin_get_child(GTK_BIN(row)));
+            check(g_str_equal(gtk_actionable_get_action_name(GTK_ACTIONABLE(toggle)), "win.line-numbers") &&
+                  gtk_toggle_button_get_active(toggle), "Filter selected the wrong configuration setting");
+            g_signal_emit_by_name(filter, "activate");
+            check(!Preferences::get().flag("line-numbers", true) && !gtk_toggle_button_get_active(toggle),
+                  "Preferences did not update and persist the filtered setting");
+            gtk_entry_set_text(filter, "no matching option");
+            g_signal_emit_by_name(filter, "activate");
+            check(!Preferences::get().flag("line-numbers", true), "Empty search toggled a hidden setting");
+            gtk_entry_set_text(filter, "line numbers");
+            gtk_button_clicked(GTK_BUTTON(toggle));
+            gtk_dialog_response(GTK_DIALOG(dialog), GTK_RESPONSE_CLOSE);
+            break;
+        }
+        g_list_free(dialogs);
+        return G_SOURCE_REMOVE;
+    }, frame);
+    gtk_button_clicked(config);
+    check(Preferences::get().flag("line-numbers", false), "Clicking the configuration checkbox did not restore the setting");
     gtk_toggle_button_set_active(ribbonToggle, TRUE);
     check(gtk_widget_get_visible(tabs) && gtk_widget_get_visible(commands), "Ribbon did not expand again");
     auto sci = editor(book);
@@ -1181,6 +1229,32 @@ void run(const fs::path& home)
     waitFor([&] { return hasRow("nested/module", nullptr, directory) && hasRow("pending.txt", &directory, changedFile); },
             "Git Changes did not group an untracked file by its full workspace-relative folder");
     check(!hasRow(".editorconfig", nullptr, changedFile), "Git Changes included an unchanged tracked file");
+    auto reviewRoot = home / "file-review";
+    fs::create_directories(reviewRoot);
+    for (const auto* name : {"a.txt", "b.txt", "c.txt"})
+        std::ofstream(reviewRoot / name) << "original";
+    git(reviewRoot, {"init", "-q"});
+    git(reviewRoot, {"add", "."});
+    git(reviewRoot, {"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "base"});
+    std::ofstream(reviewRoot / "a.txt") << "first";
+    fs::remove(reviewRoot / "b.txt");
+    std::ofstream(reviewRoot / "c.txt") << "last";
+    open(app, reviewRoot);
+    waitFor([&] { return hasRow("a.txt", nullptr, changedFile) && hasRow("c.txt", nullptr, changedFile); },
+            "Review navigation fixture did not load");
+    auto checkFileKey = [&](guint key, const char* name) {
+        pressFunctionKey(key, GDK_SHIFT_MASK);
+        check(std::string_view(gtk_window_get_title(frame)).find(name) != std::string_view::npos,
+              "Shifted function key opened the wrong changed file");
+    };
+    checkFileKey(GDK_KEY_F10, "c.txt");
+    checkFileKey(GDK_KEY_F9, "a.txt");
+    checkFileKey(GDK_KEY_F9, "c.txt");
+    checkFileKey(GDK_KEY_F10, "a.txt");
+    action("close");
+    open(app, reviewRoot / "c.txt");
+    action("close");
+    open(app, source);
     // A subfolder with only untracked files stays in All Files even when its parent is dirty.
     auto nestedPath = root / "nested";
     auto* nestedFolder = g_file_new_for_path(nestedPath.c_str());
@@ -1948,6 +2022,18 @@ void checkSession(bool restart)
         action("close");
         check(gtk_notebook_get_n_pages(book) == 1 && editor(book).Length() == 0,
               "Closing the last document did not leave an empty editor");
+        auto title = [&] { return std::string(gtk_window_get_title(frame)); };
+        check(title().find("Untitled 1") != std::string::npos, "Closing the last file did not reset untitled numbering");
+        auto* blank = gtk_notebook_get_nth_page(book, 0);
+        g_object_ref(blank);
+        action("close");
+        action("close");
+        check(gtk_notebook_get_n_pages(book) == 1 && gtk_notebook_get_nth_page(book, 0) == blank,
+              "Close replaced the only pristine untitled tab");
+        action("new");
+        check(gtk_notebook_get_n_pages(book) == 2 && title().find("Untitled 2") != std::string::npos,
+              "New did not create the next numbered tab");
+        g_object_unref(blank);
         gtk_widget_destroy(GTK_WIDGET(frame));
     }
     else

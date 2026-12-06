@@ -1,4 +1,5 @@
 #include "Workspace.h"
+#include "../ChangedFileNavigation.h"
 #include "Preferences.h"
 #include "WorkspaceGit.h"
 
@@ -597,6 +598,46 @@ void refreshWorkspaceStatus(GtkWidget* pane)
     queueGitStatus(state);
 }
 
+
+void navigateWorkspaceChange(GtkWidget* pane, GFile* current, bool previous)
+{
+    auto& state = *static_cast<Workspace*>(g_object_get_data(G_OBJECT(pane), "workspace"));
+    auto* model = gtk_tree_view_get_model(state.changes);
+    struct FileRows
+    {
+        GFile* current;
+        std::vector<GtkTreeIter> rows;
+        size_t index = static_cast<size_t>(-1);
+    } files{current, {}};
+    gtk_tree_model_foreach(model, +[](GtkTreeModel* model, GtkTreePath*, GtkTreeIter* iter, gpointer data) -> gboolean {
+        auto& files = *static_cast<FileRows*>(data);
+        GFile* file = nullptr;
+        gtk_tree_model_get(model, iter, File, &file, -1);
+        if (file)
+        {
+            if (files.current && g_file_equal(file, files.current)) files.index = files.rows.size();
+            files.rows.push_back(*iter);
+            g_object_unref(file);
+        }
+        return FALSE;
+    }, &files);
+    openAdjacentChangedFile(files.rows.size(), files.index, previous, [&](size_t i) {
+        GFile* file = nullptr;
+        gtk_tree_model_get(model, &files.rows[i], File, &file, -1);
+        bool openable = g_file_query_file_type(file, G_FILE_QUERY_INFO_NONE, nullptr) == G_FILE_TYPE_REGULAR;
+        if (openable)
+        {
+            auto* path = gtk_tree_model_get_path(model, &files.rows[i]);
+            gtk_tree_view_expand_to_path(state.changes, path);
+            gtk_tree_view_set_cursor(state.changes, path, nullptr, FALSE);
+            gtk_tree_view_scroll_to_cell(state.changes, path, nullptr, FALSE, 0, 0);
+            gtk_tree_path_free(path);
+            state.open(state.app, file);
+        }
+        g_object_unref(file);
+        return openable;
+    });
+}
 
 void revealWorkspaceFile(GtkWidget* pane, GFile* file)
 {
