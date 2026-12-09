@@ -852,16 +852,7 @@ LRESULT CALLBACK CMainWindow::WinMsgHandler(HWND hwnd, UINT uMsg, WPARAM wParam,
             auto hDrop = reinterpret_cast<HDROP>(wParam);
             OnOutOfScope(
                 DragFinish(hDrop););
-            bool overWorkspace = false;
-            bool overEditor = uMsg == WM_EDITORFILEDROP;
-            POINT pt{};
-            if (!overEditor && DragQueryPoint(hDrop, &pt) && ClientToScreen(*this, &pt))
-            {
-                RECT bounds{};
-                overWorkspace = IsWindowVisible(m_fileTree) && GetWindowRect(m_fileTree, &bounds) && PtInRect(&bounds, pt);
-                overEditor = GetWindowRect(m_editor, &bounds) && PtInRect(&bounds, pt);
-            }
-            HandleDropFiles(hDrop, overWorkspace || overEditor, overWorkspace);
+            HandleDropFiles(hDrop, true);
         }
         break;
         case WM_COPYDATA:
@@ -913,6 +904,37 @@ LRESULT CALLBACK CMainWindow::WinMsgHandler(HWND hwnd, UINT uMsg, WPARAM wParam,
             if (pnmHdr == nullptr)
                 return 0;
             const NMHDR& nmHdr = *pnmHdr;
+            if (nmHdr.hwndFrom == m_workspaceHeaders)
+            {
+                if (nmHdr.code == NM_CLICK || nmHdr.code == NM_RETURN)
+                {
+                    auto item = TreeView_GetSelection(m_workspaceHeaders);
+                    if (nmHdr.code == NM_CLICK)
+                    {
+                        TVHITTESTINFO hit{};
+                        GetCursorPos(&hit.pt);
+                        ScreenToClient(m_workspaceHeaders, &hit.pt);
+                        item = TreeView_HitTest(m_workspaceHeaders, &hit);
+                    }
+                    TVITEMW info{};
+                    info.mask = TVIF_PARAM;
+                    info.hItem = item;
+                    if (item && TreeView_GetItem(m_workspaceHeaders, &info))
+                    {
+                        auto path = m_workspaceFolders.at(static_cast<size_t>(info.lParam));
+                        if (CPathUtils::PathCompare(path, m_fileTree.GetPath()) == 0)
+                        {
+                            m_workspaceFolded = !m_workspaceFolded;
+                            CIniSettings::Instance().SetInt64(L"Workspace", L"Folded", m_workspaceFolded);
+                            UpdateWorkspaceHeaders();
+                        }
+                        else
+                            OpenWorkspaceFolder(path);
+                    }
+                    return TRUE;
+                }
+                return 0;
+            }
 
             switch (nmHdr.code)
             {
@@ -2100,6 +2122,9 @@ LRESULT CMainWindow::DoCommand(WPARAM wParam, LPARAM lParam)
 bool CMainWindow::Initialize()
 {
     m_fileTree.Init(hResource, *this);
+    m_workspaceHeaders = CreateWindowExW(0, WC_TREEVIEWW, L"Workspaces",
+        WS_CHILD | WS_TABSTOP | TVS_FULLROWSELECT | TVS_NOHSCROLL | TVS_INFOTIP | TVS_SHOWSELALWAYS,
+        0, 0, 0, 0, *this, nullptr, hResource, nullptr);
     CCommandHandler::Instance().AddCommand(&m_fileTree);
     CCommandHandler::Instance().AddCommand(cmdNew);
     CCommandHandler::Instance().AddCommand(cmdClose);
@@ -2300,10 +2325,68 @@ void CMainWindow::HandleCreate(HWND hwnd)
     }
 }
 
+void CMainWindow::SaveWorkspaceFolders()
+{
+    auto& settings = CIniSettings::Instance();
+    settings.Delete(L"WorkspaceFolders", nullptr);
+    for (size_t i = 0; i < m_workspaceFolders.size(); ++i)
+        settings.SetString(L"WorkspaceFolders", std::to_wstring(i).c_str(), m_workspaceFolders[i].c_str());
+    settings.SetInt64(L"Workspace", L"FolderCount", static_cast<int64_t>(m_workspaceFolders.size()));
+}
+
+void CMainWindow::LoadWorkspaceFolders()
+{
+    auto& settings = CIniSettings::Instance();
+    auto count = settings.GetInt64(L"Workspace", L"FolderCount", -1);
+    auto add = [&](const std::wstring& path) {
+        if (PathIsDirectoryW(path.c_str()) && std::none_of(m_workspaceFolders.begin(), m_workspaceFolders.end(),
+            [&](const auto& other) { return CPathUtils::PathCompare(other, path) == 0; }))
+            m_workspaceFolders.push_back(path);
+    };
+    if (count < 0)
+        add(settings.GetString(L"Workspace", L"LastFolder", L""));
+    for (int64_t i = 0; i < count; ++i)
+        add(settings.GetString(L"WorkspaceFolders", std::to_wstring(i).c_str(), L""));
+    if (count != static_cast<int64_t>(m_workspaceFolders.size())) SaveWorkspaceFolders();
+    UpdateWorkspaceHeaders();
+}
+
+void CMainWindow::UpdateWorkspaceHeaders()
+{
+    TreeView_DeleteAllItems(m_workspaceHeaders);
+    for (size_t i = 0; i < m_workspaceFolders.size(); ++i)
+    {
+        const auto& path = m_workspaceFolders[i];
+        bool active = CPathUtils::PathCompare(path, m_fileTree.GetPath()) == 0;
+        std::wstring name = CPathUtils::GetFileName(path);
+        if (name.empty()) name = path;
+        std::wstring label = (active && !m_workspaceFolded ? L"\u25BE " : L"\u25B8 ") + name + L"   " + path;
+        TVINSERTSTRUCTW item{};
+        item.hParent = TVI_ROOT;
+        item.hInsertAfter = TVI_LAST;
+        item.item.mask = TVIF_TEXT | TVIF_PARAM | TVIF_STATE;
+        item.item.pszText = label.data();
+        item.item.lParam = static_cast<LPARAM>(i);
+        item.item.stateMask = TVIS_BOLD;
+        item.item.state = active ? TVIS_BOLD : 0;
+        auto inserted = TreeView_InsertItem(m_workspaceHeaders, &item);
+        if (active) TreeView_SelectItem(m_workspaceHeaders, inserted);
+    }
+    ResizeChildWindows();
+}
+
 void CMainWindow::OpenWorkspaceFolder(const std::wstring& path)
 {
-    CIniSettings::Instance().SetString(L"Workspace", L"LastFolder", path.c_str());
+    if (!PathIsDirectoryW(path.c_str())) return;
+    auto& settings = CIniSettings::Instance();
+    settings.SetString(L"Workspace", L"LastFolder", path.c_str());
+    settings.SetInt64(L"Workspace", L"Folded", 0);
+    m_workspaceFolded = false;
+    std::erase_if(m_workspaceFolders, [&](const auto& other) { return CPathUtils::PathCompare(path, other) == 0; });
+    m_workspaceFolders.push_back(path);
+    SaveWorkspaceFolders();
     m_fileTree.SetPath(path, true, true);
+    UpdateWorkspaceHeaders();
     m_gitRefreshNeeded = true;
     RefreshGitStatus();
 }
@@ -2313,6 +2396,7 @@ void CMainWindow::HandleAfterInit()
     UpdateWindow(*this);
 
     CMRU::Instance().Load();
+    LoadWorkspaceFolders();
     CCommandHandler::Instance().BeforeLoad();
     if (m_elevatePath.empty() && m_tabMovePath.empty())
         RestoreDrafts();
@@ -2387,16 +2471,19 @@ void CMainWindow::HandleAfterInit()
         m_tabMovePosInfoPath.clear();
     }
     EnsureAtLeastOneTab();
-    if (m_fileTree.GetPath().empty())
+    if (!m_fileTree.HasExplicitWorkspace() && !m_workspaceFolders.empty())
     {
-        const auto* folder = CIniSettings::Instance().GetString(L"Workspace", L"LastFolder", L"");
-        if (PathIsDirectoryW(folder))
+        auto& settings = CIniSettings::Instance();
+        std::wstring last = settings.GetString(L"Workspace", L"LastFolder", L"");
+        if (std::find(m_workspaceFolders.begin(), m_workspaceFolders.end(), last) != m_workspaceFolders.end())
         {
-            m_fileTree.SetPath(folder, true, true);
+            m_fileTree.SetPath(last, true, true);
+            m_workspaceFolded = settings.GetInt64(L"Workspace", L"Folded", 0) != 0;
             m_gitRefreshNeeded = true;
             RefreshGitStatus();
-            ShowFileTree(true);
         }
+        UpdateWorkspaceHeaders();
+        ShowFileTree(true);
     }
     m_fileTree.EnableDocumentTracking();
 
@@ -2431,14 +2518,22 @@ void CMainWindow::ResizeChildWindows()
         const int mainWidth   = rect.right - rect.left;
         const int btnMargin   = CDPIAware::Instance().Scale(*this, 2);
 
-        HDWP      hDwp        = BeginDeferWindowPos(7);
+        HDWP      hDwp        = BeginDeferWindowPos(8);
         DeferWindowPos(hDwp, m_statusBar, nullptr, rect.left, rect.bottom - m_statusBar.GetHeight(), mainWidth, m_statusBar.GetHeight(), flags);
         DeferWindowPos(hDwp, m_tabBar, nullptr, treeWidth + rect.left, rect.top + m_ribbonHeight, mainWidth - treeWidth - (3 * (tabBtnWidth + btnMargin)) - btnMargin, rect.bottom - rect.top, flags);
         DeferWindowPos(hDwp, m_tablistBtn, nullptr, mainWidth - (3 * (tabBtnWidth + btnMargin)), rect.top + m_ribbonHeight, tabBtnWidth, tbHeight, flags);
         DeferWindowPos(hDwp, m_newTabBtn, nullptr, mainWidth - (2 * (tabBtnWidth + btnMargin)), rect.top + m_ribbonHeight, tabBtnWidth, tbHeight, flags);
         DeferWindowPos(hDwp, m_closeTabBtn, nullptr, mainWidth - tabBtnWidth - btnMargin, rect.top + m_ribbonHeight, tabBtnWidth, tbHeight, flags);
         DeferWindowPos(hDwp, m_editor, nullptr, rect.left + treeWidth, rect.top + m_ribbonHeight + tbHeight, mainWidth - treeWidth, rect.bottom - (m_ribbonHeight + tbHeight) - m_statusBar.GetHeight(), flags);
-        DeferWindowPos(hDwp, m_fileTree, nullptr, rect.left, rect.top + m_ribbonHeight, treeWidth ? treeWidth - CDPIAware::Instance().Scale(*this, 5) : 0, rect.bottom - (m_ribbonHeight)-m_statusBar.GetHeight(), m_fileTreeVisible ? flags : noShowFlags);
+        const int paneHeight = max(0, rect.bottom - m_ribbonHeight - m_statusBar.GetHeight());
+        const int paneWidth = max(0, treeWidth - CDPIAware::Instance().Scale(*this, 5));
+        const int rowHeight = static_cast<int>(TreeView_GetItemHeight(m_workspaceHeaders));
+        const int headers = min(static_cast<int>(m_workspaceFolders.size()) * rowHeight,
+                                m_workspaceFolded ? paneHeight : max(rowHeight, paneHeight / 3));
+        DeferWindowPos(hDwp, m_workspaceHeaders, nullptr, rect.left, rect.top + m_ribbonHeight, paneWidth, headers,
+                       m_fileTreeVisible && headers ? flags : (noShowFlags | SWP_HIDEWINDOW));
+        DeferWindowPos(hDwp, m_fileTree, nullptr, rect.left, rect.top + m_ribbonHeight + headers, paneWidth,
+                       max(0, paneHeight - headers), m_fileTreeVisible && !m_workspaceFolded ? flags : (noShowFlags | SWP_HIDEWINDOW));
         EndDeferWindowPos(hDwp);
     }
 }
@@ -4626,7 +4721,7 @@ bool CMainWindow::OpenFileAs(const std::wstring& tempPath, const std::wstring& r
 // BowPad's main window. The response is to try to load all those files.
 // Note: this function is also called from clipboard functions, so we must
 // not call DragFinish() on the hDrop object here!
-void CMainWindow::HandleDropFiles(HDROP hDrop, bool externalDrop, bool overWorkspace)
+void CMainWindow::HandleDropFiles(HDROP hDrop, bool externalDrop)
 {
     if (!hDrop)
         return;
@@ -4640,63 +4735,22 @@ void CMainWindow::HandleDropFiles(HDROP hDrop, bool externalDrop, bool overWorks
         files.push_back(pathBuf.get());
     }
 
-    if (externalDrop)
+    if (externalDrop && std::any_of(files.begin(), files.end(), [](const auto& path) {
+            return PathIsDirectoryW(path.c_str());
+        }))
     {
-        auto firstFolder = std::find_if(files.begin(), files.end(), [](const auto& path) {
-            return PathIsDirectory(path.c_str());
-        });
-        if (firstFolder != files.end())
+        for (const auto& entry : files)
         {
-            if (overWorkspace)
+            if (PathIsDirectoryW(entry.c_str()))
             {
-                for (const auto& entry : files)
-                {
-                    if (PathIsDirectory(entry.c_str()))
-                        CMRU::Instance().AddPath(entry);
-                    else
-                        OpenFile(entry, OpenFlags::AddToMRU);
-                }
-                OpenWorkspaceFolder(*firstFolder);
-                return;
+                CMRU::Instance().AddPath(entry);
+                OpenWorkspaceFolder(entry);
             }
-            std::vector<std::wstring> paths;
-            for (const auto& entry : files)
-            {
-                if (!PathIsDirectory(entry.c_str()))
-                {
-                    paths.push_back(entry);
-                    continue;
-                }
-                CDirFileEnum enumerator(entry);
-                bool isDir = false;
-                std::wstring path;
-                while (enumerator.NextFile(path, &isDir, false))
-                    if (!isDir)
-                        paths.push_back(path);
-            }
-            std::sort(paths.begin(), paths.end(), [](const auto& a, const auto& b) {
-                return CPathUtils::PathCompare(a, b) < 0;
-            });
-            paths.erase(std::unique(paths.begin(), paths.end(), [](const auto& a, const auto& b) {
-                return CPathUtils::PathCompare(a, b) == 0;
-            }), paths.end());
-
-            if (paths.size() > 20)
-            {
-                auto prompt = LoadResourceWString(g_hRes, IDS_DROP_FOLDER_CONFIRM);
-                if (prompt.empty())
-                    prompt = LoadResourceWString(GetModuleHandle(nullptr), IDS_DROP_FOLDER_CONFIRM);
-                auto message = CStringUtils::Format(prompt.c_str(), static_cast<unsigned long long>(paths.size()));
-                if (::MessageBox(*this, message.c_str(), GetAppName().c_str(),
-                                 MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
-                    return;
-            }
-            OpenFiles(paths, false);
-            for (const auto& entry : files)
-                if (PathIsDirectory(entry.c_str()) || m_docManager.GetIdForPath(entry).IsValid())
-                    CMRU::Instance().AddPath(entry);
-            return;
+            else
+                OpenFile(entry, OpenFlags::AddToMRU);
         }
+        ShowFileTree(true);
+        return;
     }
 
     if (files.size() == 1)
@@ -5835,6 +5889,7 @@ void CMainWindow::SetTheme(bool dark)
         darkModeForWindow(m_statusBar);
         darkModeForWindow(m_tabBar);
         darkModeForWindow(m_fileTree);
+        darkModeForWindow(m_workspaceHeaders);
         darkModeForWindow(m_tablistBtn);
         darkModeForWindow(m_newTabBtn);
         darkModeForWindow(m_closeTabBtn);
@@ -5874,6 +5929,7 @@ void CMainWindow::SetTheme(bool dark)
         normalModeForWindow(m_statusBar);
         normalModeForWindow(m_tabBar);
         normalModeForWindow(m_fileTree);
+        normalModeForWindow(m_workspaceHeaders);
         normalModeForWindow(m_tablistBtn);
         normalModeForWindow(m_newTabBtn);
         normalModeForWindow(m_closeTabBtn);
@@ -5886,6 +5942,8 @@ void CMainWindow::SetTheme(bool dark)
         DarkModeHelper::Instance().AllowDarkModeForApp(FALSE);
         DarkModeHelper::Instance().RefreshImmersiveColorPolicyState();
     }
+    TreeView_SetBkColor(m_workspaceHeaders, CTheme::Instance().GetThemeColor(GetSysColor(COLOR_WINDOW)));
+    TreeView_SetTextColor(m_workspaceHeaders, CTheme::Instance().GetThemeColor(GetSysColor(COLOR_WINDOWTEXT)));
     auto activeTabId = m_tabBar.GetCurrentTabId();
     if (activeTabId.IsValid())
     {

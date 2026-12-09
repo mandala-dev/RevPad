@@ -2101,6 +2101,18 @@ void run(const fs::path& home)
           status == 0, "Restoring drafts in a fresh process failed");
 }
 
+std::vector<GtkButton*> workspaceButtons(GtkWidget* pane)
+{
+    auto* headers = childOfType(pane, GTK_TYPE_BOX, "workspace-folders");
+    check(headers, "Missing workspace headers");
+    std::vector<GtkButton*> buttons;
+    auto* children = gtk_container_get_children(GTK_CONTAINER(headers));
+    for (auto* child = children; child; child = child->next)
+        buttons.push_back(GTK_BUTTON(child->data));
+    g_list_free(children);
+    return buttons;
+}
+
 void checkSession(bool restart)
 {
     auto* app = createRevPadApplication();
@@ -2123,6 +2135,11 @@ void checkSession(bool restart)
         check(folder && g_file_equal(folder, expected) && gtk_widget_get_visible(workspace),
               "Session lost the workspace folder");
         g_object_unref(expected);
+        check(workspaceButtons(workspace).size() == 2, "Startup lost a folded workspace");
+        check(!gtk_widget_get_mapped(childOfType(workspace, GTK_TYPE_STACK)), "Startup unfolded the active workspace");
+        gtk_button_clicked(workspaceButtons(workspace).back());
+        check(gtk_widget_get_visible(gtk_widget_get_parent(childOfType(workspace, GTK_TYPE_STACK))),
+              "Clicking the active workspace failed to expand it");
         check(!editor(book).FoldExpanded(1) && editor(book).ScrollWidth() == 6200, "Session lost fold state or horizontal scroll width");
         check(editor(book).Anchor() == 6 && editor(book).CurrentPos() == 2, "Session lost the selected range");
         auto action = [&](const char* command) { g_action_group_activate_action(G_ACTION_GROUP(frame), command, nullptr); };
@@ -2199,6 +2216,15 @@ void checkSession(bool restart)
         auto& prefs = Preferences::get();
         prefs.setPinned("folders", prefs.lastFolder(), true);
         open(app, root);
+        open(app, older);
+        check(workspaceButtons(initialPane).size() == 2, "Reopening a workspace added a duplicate");
+        gtk_button_clicked(workspaceButtons(initialPane).front());
+        auto* expectedRoot = g_file_new_for_path(root.c_str());
+        check(g_file_equal(workspaceFolder(initialPane), expectedRoot), "Header activation did not switch roots");
+        g_object_unref(expectedRoot);
+        gtk_button_clicked(workspaceButtons(initialPane).back());
+        check(!gtk_widget_get_visible(gtk_widget_get_parent(childOfType(initialPane, GTK_TYPE_STACK))),
+              "Folding the active header left the file views visible");
         open(app, first);
         auto* frame = gtk_application_get_active_window(app);
         auto* book = GTK_NOTEBOOK(childOfType(GTK_WIDGET(frame), GTK_TYPE_NOTEBOOK));
@@ -2234,6 +2260,11 @@ void checkSession(bool restart)
         auto removed = root / "removed workspace";
         fs::create_directory(removed);
         auto* directory = g_file_new_for_path(removed.c_str());
+        auto folders = prefs.workspaceFolders();
+        auto* uri = g_file_get_uri(directory);
+        folders.push_back(uri);
+        g_free(uri);
+        prefs.setWorkspaceFolders(folders);
         prefs.remember("folders", directory);
         g_object_unref(directory);
         fs::remove(removed);
@@ -2389,6 +2420,8 @@ int main(int argc, char** argv)
             g_application_activate(G_APPLICATION(app));
             auto* frame = gtk_application_get_active_window(app);
             auto* pane = GTK_WIDGET(g_object_get_data(G_OBJECT(frame), "workspace-pane"));
+            check(workspaceButtons(pane).size() == 2 && Preferences::get().workspaceFolders().size() == 2,
+                  "Missing workspace was not pruned while retaining the two existing folders");
             check(!workspaceFolder(pane), "Missing last folder fell back to the session, pinned folder, or current directory");
             gtk_widget_destroy(GTK_WIDGET(frame));
             g_object_unref(app);

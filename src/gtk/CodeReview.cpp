@@ -194,16 +194,6 @@ void jump(Review& review, bool other)
 void showCodeReview(GtkWindow* parent, GFile* folder, GFile* active, bool build, OpenReviewLocation open)
 {
     const char* key = build ? "project-build" : "code-review";
-    if (auto* existing = g_object_get_data(G_OBJECT(parent), key))
-    {
-        auto* review = static_cast<Review*>(g_object_get_data(G_OBJECT(existing), "review"));
-        if (!build || review->timer)
-        {
-            gtk_window_present(GTK_WINDOW(existing));
-            return;
-        }
-        gtk_widget_destroy(GTK_WIDGET(existing));
-    }
     auto* path = folder ? g_file_get_path(folder) : nullptr;
     auto* activePath = active ? g_file_get_path(active) : nullptr;
     std::error_code ec;
@@ -238,6 +228,16 @@ void showCodeReview(GtkWindow* parent, GFile* folder, GFile* active, bool build,
     g_free(activePath);
     g_free(path);
     g_free(engine);
+    if (auto* existing = g_object_get_data(G_OBJECT(parent), key))
+    {
+        auto* review = static_cast<Review*>(g_object_get_data(G_OBJECT(existing), "review"));
+        if (review->job->root == job->root && (!build || review->timer))
+        {
+            gtk_window_present(GTK_WINDOW(existing));
+            return;
+        }
+        gtk_widget_destroy(GTK_WIDGET(existing));
+    }
     auto* dialog = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_title(GTK_WINDOW(dialog), build ? "Build Output" : "Code Review");
     gtk_window_set_transient_for(GTK_WINDOW(dialog), parent);

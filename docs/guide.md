@@ -12,6 +12,8 @@
 
 **Recover unsaved edits.** RevPad snapshots edited tabs every five seconds, including untitled tabs and files you have opened. On restart, you can continue editing where you left off. If the original file changed on disk or disappeared, your edits open in a separate recovered tab. Saving or explicitly discarding a draft clears its recovery copy. Installed copies normally keep drafts in `%APPDATA%\RevPad\drafts`. Portable copies keep them beside the executable in `drafts`.
 
+**Switch workspaces.** Open or drop a folder to add it to the workspace pane. Select a folder header to move it below the other headers and show its files. Select the active header again to fold or expand it. Switching preserves open editor tabs. Git Changes and changed-file navigation use the active folder. RevPad restores existing workspace folders on startup and silently removes missing ones.
+
 **Edit and browse.** Open a workspace file with one click, drop a folder to browse it, or reopen recent folders and files from the ribbon. RevPad starts in dark mode, highlights over 100 languages and file types, and supports large files and multiple encodings.
 
 ## Install

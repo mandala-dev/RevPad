@@ -2902,8 +2902,11 @@ void restoreStartupFolder(GtkApplication* app)
     g_object_set_data(G_OBJECT(app), "startup-folder-checked", GINT_TO_POINTER(1));
     auto* pane = workspacePane(GTK_WIDGET(frame));
     if (workspaceFolder(pane)) return;
+    auto folders = Preferences::get().workspaceFolders();
+    if (folders.empty()) return;
+    gtk_widget_show(pane);
     auto last = Preferences::get().lastFolder();
-    if (last.empty()) return;
+    if (std::find(folders.begin(), folders.end(), last) == folders.end()) return;
     auto* folder = g_file_new_for_uri(last.c_str());
     if (g_file_query_file_type(folder, G_FILE_QUERY_INFO_NONE, nullptr) == G_FILE_TYPE_DIRECTORY)
         setWorkspaceFolder(pane, folder, false);

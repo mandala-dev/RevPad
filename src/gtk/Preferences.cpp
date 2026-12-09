@@ -335,6 +335,20 @@ std::vector<RecentItem<std::string>> Preferences::recentItems(bool foldersOnly) 
     return entries;
 }
 
+std::vector<std::string> Preferences::workspaceFolders() const
+{
+    if (g_key_file_has_key(config, "workspace", "folders", nullptr))
+        return readList(config, "workspace", "folders");
+    auto last = lastFolder();
+    return last.empty() ? std::vector<std::string>{} : std::vector<std::string>{last};
+}
+
+void Preferences::setWorkspaceFolders(const std::vector<std::string>& folders)
+{
+    writeList(config, "workspace", "folders", folders);
+    flush();
+}
+
 std::string Preferences::lastFolder() const
 {
     auto* value = g_key_file_get_string(config, "workspace", "last-folder", nullptr);

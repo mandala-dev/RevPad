@@ -166,8 +166,11 @@ private:
     bool                             HandleOutsideDeletedFile(int docID);
     void                             HandleCreate(HWND hwnd);
     void                             HandleAfterInit();
+    void                             LoadWorkspaceFolders();
+    void                             SaveWorkspaceFolders();
+    void                             UpdateWorkspaceHeaders();
     void                             OpenWorkspaceFolder(const std::wstring& path);
-    void                             HandleDropFiles(HDROP hDrop, bool externalDrop = false, bool overWorkspace = false);
+    void                             HandleDropFiles(HDROP hDrop, bool externalDrop = false);
     void                             HandleTabDroppedOutside(int tab, POINT pt);
     void                             HandleTabChange(const NMHDR& tbHdr);
     void                             HandleTabChanging(const NMHDR& tbHdr);
@@ -245,6 +248,9 @@ private:
     CTabBtn                                        m_closeTabBtn;
     CProgressBar                                   m_progressBar;
     CCustomToolTip                                 m_custToolTip;
+    HWND                                           m_workspaceHeaders{};
+    std::vector<std::wstring>                      m_workspaceFolders;
+    bool                                           m_workspaceFolded = false;
     int                                            m_treeWidth;
     bool                                           m_bDragging;
     POINT                                          m_oldPt;

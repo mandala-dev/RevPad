@@ -43,6 +43,10 @@ struct Workspace
     WorkspaceStatus marks;
     GtkTreeView* changes{};
     GtkStack* modes{};
+    GtkWidget* headers{};
+    GtkWidget* contents{};
+    std::vector<std::string> folders;
+    bool folded = false;
     bool chooseModeOnOpen = false;
     bool statusReady = false, statusAvailable = false;
     std::map<std::string, std::unique_ptr<DirectoryWatch>> watches;
@@ -474,6 +478,61 @@ void configureTree(GtkTreeView* tree, Workspace* state)
     gtk_tree_view_append_column(tree, column);
 }
 
+void renderFolders(GtkWidget* pane, Workspace& state)
+{
+    bool hadFocus = gtk_container_get_focus_child(GTK_CONTAINER(state.headers)) != nullptr;
+    auto* children = gtk_container_get_children(GTK_CONTAINER(state.headers));
+    for (auto* child = children; child; child = child->next)
+        gtk_widget_destroy(GTK_WIDGET(child->data));
+    g_list_free(children);
+    for (const auto& uri : state.folders)
+    {
+        auto* folder = g_file_new_for_uri(uri.c_str());
+        bool active = state.root && g_file_equal(state.root, folder);
+        bool expanded = active && !state.folded;
+        auto* button = gtk_toggle_button_new();
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(button), expanded);
+        auto* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
+        auto* arrow = gtk_image_new_from_icon_name(expanded ? "pan-down-symbolic" : "pan-end-symbolic", GTK_ICON_SIZE_MENU);
+        auto* path = g_file_get_parse_name(folder);
+        auto* label = gtk_label_new(path);
+        if (active)
+        {
+            auto* attrs = pango_attr_list_new();
+            pango_attr_list_insert(attrs, pango_attr_weight_new(PANGO_WEIGHT_BOLD));
+            gtk_label_set_attributes(GTK_LABEL(label), attrs);
+            pango_attr_list_unref(attrs);
+        }
+        atk_object_set_name(gtk_widget_get_accessible(button), path);
+        gtk_label_set_xalign(GTK_LABEL(label), 0);
+        gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_START);
+        gtk_widget_set_tooltip_text(button, path);
+        g_free(path);
+        gtk_box_pack_start(GTK_BOX(row), arrow, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(row), label, TRUE, TRUE, 0);
+        gtk_container_add(GTK_CONTAINER(button), row);
+        gtk_box_pack_start(GTK_BOX(state.headers), button, FALSE, FALSE, 0);
+        g_object_set_data_full(G_OBJECT(button), "folder", folder, g_object_unref);
+        g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton* clicked, gpointer data) {
+            auto* pane = GTK_WIDGET(data);
+            auto& state = *static_cast<Workspace*>(g_object_get_data(G_OBJECT(pane), "workspace"));
+            auto* folder = G_FILE(g_object_get_data(G_OBJECT(clicked), "folder"));
+            if (state.root && g_file_equal(state.root, folder))
+            {
+                state.folded = !state.folded;
+                Preferences::get().setFlag("workspace-folded", state.folded);
+                renderFolders(pane, state);
+            }
+            else
+                setWorkspaceFolder(pane, folder);
+        }), pane);
+        gtk_widget_show_all(button);
+        if (active && hadFocus) gtk_widget_grab_focus(button);
+    }
+    gtk_widget_show(state.headers);
+    gtk_widget_set_visible(state.contents, state.root && !state.folded);
+}
+
 }
 
 GtkWidget* createWorkspace(GtkApplication* app, OpenWorkspaceFile open)
@@ -510,8 +569,18 @@ GtkWidget* createWorkspace(GtkApplication* app, OpenWorkspaceFile open)
     gtk_box_set_homogeneous(GTK_BOX(switcher), TRUE);
     gtk_style_context_add_class(gtk_widget_get_style_context(switcher), "revpad-tabs");
     gtk_widget_set_tooltip_text(switcher, "Switch between working-tree Git changes and all workspace files");
-    gtk_box_pack_start(GTK_BOX(pane), switcher, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(pane), GTK_WIDGET(state->modes), TRUE, TRUE, 0);
+    state->headers = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_name(state->headers, "workspace-folders");
+    auto* scroll = gtk_scrolled_window_new(nullptr, nullptr);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), TRUE);
+    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll), 190);
+    gtk_container_add(GTK_CONTAINER(scroll), state->headers);
+    gtk_box_pack_start(GTK_BOX(pane), scroll, FALSE, FALSE, 0);
+    state->contents = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
+    gtk_box_pack_start(GTK_BOX(pane), state->contents, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(state->contents), switcher, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(state->contents), GTK_WIDGET(state->modes), TRUE, TRUE, 0);
     auto addMode = [&](GtkTreeView* view, const char* name, const char* title) {
         auto* scroll = gtk_scrolled_window_new(nullptr, nullptr);
         gtk_container_add(GTK_CONTAINER(scroll), GTK_WIDGET(view));
@@ -532,6 +601,19 @@ GtkWidget* createWorkspace(GtkApplication* app, OpenWorkspaceFile open)
     g_signal_connect(tree, "row-expanded", G_CALLBACK(expand), state);
     g_signal_connect(tree, "row-activated", G_CALLBACK(activate), state);
 
+    auto& prefs = Preferences::get();
+    auto saved = prefs.workspaceFolders();
+    for (const auto& uri : saved)
+    {
+        auto* folder = g_file_new_for_uri(uri.c_str());
+        if (g_file_query_file_type(folder, G_FILE_QUERY_INFO_NONE, nullptr) == G_FILE_TYPE_DIRECTORY)
+            state->folders.push_back(uri);
+        g_object_unref(folder);
+    }
+    if (state->folders != saved) prefs.setWorkspaceFolders(state->folders);
+    gtk_widget_show_all(state->contents);
+    gtk_widget_set_no_show_all(state->contents, TRUE);
+    renderFolders(pane, *state);
     return pane;
 }
 
@@ -543,6 +625,17 @@ GFile* workspaceFolder(GtkWidget* pane)
 void setWorkspaceFolder(GtkWidget* pane, GFile* directory, bool remember)
 {
     auto& state = *static_cast<Workspace*>(g_object_get_data(G_OBJECT(pane), "workspace"));
+    auto& prefs = Preferences::get();
+    auto* uri = g_file_get_uri(directory);
+    if (state.folders.empty() || state.folders.back() != uri)
+    {
+        std::erase(state.folders, std::string(uri));
+        state.folders.emplace_back(uri);
+        prefs.setWorkspaceFolders(state.folders);
+    }
+    g_free(uri);
+    state.folded = !remember && prefs.flag("workspace-folded", false);
+    if (remember && prefs.flag("workspace-folded", false)) prefs.setFlag("workspace-folded", false);
     g_cancellable_cancel(state.cancel);
     g_object_unref(state.cancel);
     state.cancel = g_cancellable_new();
@@ -582,6 +675,7 @@ void setWorkspaceFolder(GtkWidget* pane, GFile* directory, bool remember)
     auto* path = gtk_tree_path_new_first();
     gtk_tree_view_expand_row(state.tree, path, FALSE);
     gtk_tree_path_free(path);
+    renderFolders(pane, state);
     gtk_widget_show(pane);
 }
 
@@ -651,6 +745,12 @@ void revealWorkspaceFile(GtkWidget* pane, GFile* file)
         g_object_unref(parent);
     }
     gtk_widget_show(pane);
+    if (state.folded)
+    {
+        state.folded = false;
+        Preferences::get().setFlag("workspace-folded", false);
+        renderFolders(pane, state);
+    }
     state.chooseModeOnOpen = false;
     gtk_stack_set_visible_child_name(state.modes, "all");
     g_set_object(&state.reveal, file);

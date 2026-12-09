@@ -58,6 +58,7 @@ public:
     void UpdateGitLabels();
     void NavigateChangedFile(bool previous);
     void ApplyWorkspaceMode(unsigned generation, bool changesOnly);
+    bool HasExplicitWorkspace() const { return m_explicitWorkspace; }
     bool NeedsWorkspaceMode() const { return m_chooseView; }
     void SetChangesOnly(bool enabled);
     bool ChangesOnly() const { return m_changesOnly; }
@@ -100,6 +101,7 @@ protected:
 
 private:
     std::vector<std::wstring> ChangedFilePaths() const;
+    bool                               m_explicitWorkspace = false;
     bool                               m_chooseView = false;
     bool                               m_changesOnly = false;
     bool                               m_refreshAfterListing = false;

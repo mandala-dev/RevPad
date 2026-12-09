@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Open or drop multiple workspace folders and switch between their foldable headers. RevPad restores the list on startup and silently prunes missing folders.
+
 - The Apple Silicon app bundles Cppcheck 2.22.0 and its standard library configuration for C/C++ Code Review.
 
 ## v1.8
