@@ -1072,44 +1072,58 @@ void run(const fs::path& home)
         g_free(text);
         check(correct, "File clipboard command copied incorrect text");
     }
-    auto* clipboard = gtk_widget_get_clipboard(GTK_WIDGET(frame), GDK_SELECTION_CLIPBOARD);
-    for (auto text : {"older 🌙\nentry", "latest entry"})
+    // Wayland compositors report clipboard changes only to the window with keyboard focus,
+    // and headless compositors without a keyboard never grant it. X11 reports them regardless.
+    gtk_window_present(frame);
+    for (auto deadline = g_get_monotonic_time() + 3 * G_TIME_SPAN_SECOND;
+         !gtk_window_is_active(frame) && g_get_monotonic_time() < deadline;)
     {
-        gtk_clipboard_set_text(clipboard, text, -1);
-        // Give the display backend time to report the clipboard change.
-        auto deadline = g_get_monotonic_time() + 150 * G_TIME_SPAN_MILLISECOND;
-        waitFor([&] { return g_get_monotonic_time() >= deadline; }, "Clipboard notification loop stalled");
+        while (g_main_context_iteration(nullptr, FALSE)) {}
+        g_usleep(5000);
     }
-    bool historySelected = false;
-    g_idle_add([](gpointer data) -> gboolean {
-        auto* windows = gtk_window_list_toplevels();
-        for (auto* item = windows; item; item = item->next)
+    if (!gtk_window_is_active(frame))
+        std::cerr << "Skipped clipboard history check: the display did not give the editor keyboard focus.\n";
+    else
+    {
+        auto* clipboard = gtk_widget_get_clipboard(GTK_WIDGET(frame), GDK_SELECTION_CLIPBOARD);
+        for (auto text : {"older 🌙\nentry", "latest entry"})
         {
-            if (!GTK_IS_DIALOG(item->data) || !gtk_widget_get_visible(GTK_WIDGET(item->data)))
-                continue;
-            auto* list = GTK_LIST_BOX(childOfType(GTK_WIDGET(item->data), GTK_TYPE_LIST_BOX));
-            if (list)
-                for (int i = 0; auto* row = gtk_list_box_get_row_at_index(list, i); ++i)
-                {
-                    auto* label = GTK_LABEL(childOfType(GTK_WIDGET(row), GTK_TYPE_LABEL));
-                    if (g_str_equal(gtk_label_get_text(label), "older 🌙 entry"))
-                    {
-                        gtk_list_box_select_row(list, row);
-                        *static_cast<bool*>(data) = true;
-                        break;
-                    }
-                }
-            gtk_dialog_response(GTK_DIALOG(item->data), GTK_RESPONSE_ACCEPT);
+            gtk_clipboard_set_text(clipboard, text, -1);
+            // Give the display backend time to report the clipboard change.
+            auto deadline = g_get_monotonic_time() + 150 * G_TIME_SPAN_MILLISECOND;
+            waitFor([&] { return g_get_monotonic_time() >= deadline; }, "Clipboard notification loop stalled");
         }
-        g_list_free(windows);
-        return G_SOURCE_REMOVE;
-    }, &historySelected);
-    sci.GotoPos(0);
-    action("paste-history");
-    check(historySelected, "Clipboard history did not retain the earlier copy");
-    waitFor([&] { return sci.StringOfRange({0, 5}) == "older"; }, "Clipboard history did not paste");
-    check(sci.StringOfRange({0, 17}) == "older 🌙\r\nentry", "Clipboard history damaged multi-line text");
-    sci.Undo();
+        bool historySelected = false;
+        g_idle_add([](gpointer data) -> gboolean {
+            auto* windows = gtk_window_list_toplevels();
+            for (auto* item = windows; item; item = item->next)
+            {
+                if (!GTK_IS_DIALOG(item->data) || !gtk_widget_get_visible(GTK_WIDGET(item->data)))
+                    continue;
+                auto* list = GTK_LIST_BOX(childOfType(GTK_WIDGET(item->data), GTK_TYPE_LIST_BOX));
+                if (list)
+                    for (int i = 0; auto* row = gtk_list_box_get_row_at_index(list, i); ++i)
+                    {
+                        auto* label = GTK_LABEL(childOfType(GTK_WIDGET(row), GTK_TYPE_LABEL));
+                        if (g_str_equal(gtk_label_get_text(label), "older 🌙 entry"))
+                        {
+                            gtk_list_box_select_row(list, row);
+                            *static_cast<bool*>(data) = true;
+                            break;
+                        }
+                    }
+                gtk_dialog_response(GTK_DIALOG(item->data), GTK_RESPONSE_ACCEPT);
+            }
+            g_list_free(windows);
+            return G_SOURCE_REMOVE;
+        }, &historySelected);
+        sci.GotoPos(0);
+        action("paste-history");
+        check(historySelected, "Clipboard history did not retain the earlier copy");
+        waitFor([&] { return sci.StringOfRange({0, 5}) == "older"; }, "Clipboard history did not paste");
+        check(sci.StringOfRange({0, 17}) == "older 🌙\r\nentry", "Clipboard history damaged multi-line text");
+        sci.Undo();
+    }
     action("new");
     auto whitespace = editor(book);
     whitespace.SetTabWidth(4);
@@ -2244,8 +2258,12 @@ void checkSession(bool restart)
         auto* workspace = GTK_WIDGET(g_object_get_data(G_OBJECT(frame), "workspace-pane"));
         gtk_paned_set_position(GTK_PANED(gtk_widget_get_parent(workspace)), 280);
         gtk_window_resize(frame, 900, 600);
-        waitFor([&] { return gtk_widget_get_allocated_width(GTK_WIDGET(frame)) == 900 &&
-                             gtk_widget_get_allocated_height(GTK_WIDGET(frame)) == 600; }, "Session window did not resize");
+        // Allocations include client-side decorations on Wayland; compare the content size.
+        waitFor([&] {
+            gint width = 0, height = 0;
+            gtk_window_get_size(frame, &width, &height);
+            return width == 900 && height == 600;
+        }, "Session window did not resize");
         gtk_window_close(frame);
         waitFor([&] { return gtk_application_get_active_window(app) == nullptr; }, "Session window did not close");
         std::ofstream(external) << "edited outside";
@@ -2436,7 +2454,7 @@ int main(int argc, char** argv)
         Fixture fixture;
         if (!gtk_init_check(nullptr, nullptr))
         {
-            std::cerr << "A GTK display is required (Xvfb is supported).\n";
+            std::cerr << "A GTK display is required (Xvfb or a headless Wayland compositor such as Mutter).\n";
             return 77;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--review")

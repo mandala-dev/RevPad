@@ -2407,13 +2407,14 @@ GtkWidget* createWindow(GtkApplication* app)
         std::clamp(prefs.number("window-height", 680), 1, std::max(1, area.height))};
     g_object_set_data_full(G_OBJECT(frame), "normal-size", normal, [](gpointer data) { delete static_cast<GdkRectangle*>(data); });
     gtk_window_set_default_size(GTK_WINDOW(frame), normal->width, normal->height);
-    g_signal_connect(frame, "configure-event", G_CALLBACK(+[](GtkWidget* frame, GdkEventConfigure* event, gpointer data) -> gboolean {
+    g_signal_connect(frame, "configure-event", G_CALLBACK(+[](GtkWidget* frame, GdkEventConfigure*, gpointer data) -> gboolean {
         auto state = gdk_window_get_state(gtk_widget_get_window(frame));
         if (!(state & (GDK_WINDOW_STATE_MAXIMIZED | GDK_WINDOW_STATE_FULLSCREEN | GDK_WINDOW_STATE_ICONIFIED)))
         {
+            // The event size includes client-side decorations on Wayland. Save the size
+            // gtk_window_set_default_size expects so the window does not grow each launch.
             auto* normal = static_cast<GdkRectangle*>(data);
-            normal->width = event->width;
-            normal->height = event->height;
+            gtk_window_get_size(GTK_WINDOW(frame), &normal->width, &normal->height);
         }
         return FALSE;
     }), normal);
